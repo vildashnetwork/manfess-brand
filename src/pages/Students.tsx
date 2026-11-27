@@ -799,6 +799,7 @@ export function StudentsPage() {
           <table className={`w-full min-w-[900px] text-sm transition-opacity ${listLoading ? "opacity-50" : "opacity-100"}`}>
             <thead className="bg-stone-50 text-left text-[10px] uppercase tracking-widest text-black/50 font-bold">
               <tr>
+                <th className="px-5 py-3">Photo</th>
                 <th className="px-5 py-3">Name</th>
                 <th className="px-5 py-3">Class</th>
                 <th className="px-5 py-3">Department</th>
@@ -819,6 +820,9 @@ export function StudentsPage() {
 
                 return (
                   <tr key={s.id} className="hover:bg-stone-50">
+                    <td className="px-5 py-3">
+                      <StudentAvatar name={s.fullName} photoUrl={s.photoUrl} />
+                    </td>
                     <td className="px-5 py-3 font-semibold">{s.fullName}</td>
                     <td className="px-5 py-3">{classObj?.className || "—"}</td>
                     <td className="px-5 py-3">
@@ -867,7 +871,7 @@ export function StudentsPage() {
               })}
               {!listLoading && filtered.length === 0 && (
                 <tr>
-                  <td colSpan={canEdit ? 9 : 8} className="text-center py-12 text-black/40 text-sm">
+                  <td colSpan={canEdit ? 10 : 9} className="text-center py-12 text-black/40 text-sm">
                     No students match your filters.
                   </td>
                 </tr>
@@ -1453,6 +1457,46 @@ export function StudentDialog({
 }
 
 const inputCls = "w-full px-3 py-2 rounded-lg border border-stone-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-brand";
+
+// Round student photo for the table. Falls back to the student's initials when
+// there is no photo or the image fails to load. Cloudinary URLs are served as a
+// small cropped thumbnail so the table stays fast with many rows.
+function StudentAvatar({ name, photoUrl }: { name: string; photoUrl?: string }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [photoUrl]);
+
+  const initials = (name || "?")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || "")
+    .join("") || "?";
+
+  const thumbUrl = photoUrl && photoUrl.includes("res.cloudinary.com") && photoUrl.includes("/upload/")
+    ? photoUrl.replace("/upload/", "/upload/c_fill,g_face,w_96,h_96,q_auto,f_auto/")
+    : photoUrl;
+
+  if (!thumbUrl || failed) {
+    return (
+      <div className="grid size-10 shrink-0 place-items-center rounded-full bg-stone-100 text-xs font-bold text-black/50" title={name}>
+        {initials}
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={thumbUrl}
+      alt={`${name} photo`}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className="size-10 shrink-0 rounded-full border border-stone-200 object-cover"
+    />
+  );
+}
 
 function ReviewItem({ label, value }: { label: string; value: string }) {
   return (
