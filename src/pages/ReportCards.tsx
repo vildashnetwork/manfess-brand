@@ -433,11 +433,17 @@ export function ReportCardsIndex() {
   }, [filteredClasses, isTeacher, teacher, subjects]);
 
   const classSubjects = useMemo(() => {
+    const markedSubjectIds = new Set(
+      marks
+        .filter((mark) => mark.classId === classId)
+        .map((mark) => mark.subjectId)
+    );
+
     return subjects.filter((subject) =>
-      subject.classIds.includes(classId) &&
+      (subject.classIds.includes(classId) || markedSubjectIds.has(subject.id)) &&
       (!isTeacher || !teacher || teacherAssignedToPair(subject, teacher, classId))
     );
-  }, [subjects, classId, isTeacher, teacher]);
+  }, [subjects, marks, classId, isTeacher, teacher]);
 
   const classStudents = useMemo(() => {
     let filtered = students
