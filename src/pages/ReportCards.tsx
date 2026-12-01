@@ -1172,23 +1172,34 @@ export function ReportCardsIndex() {
         </button>
       </div>
 
-      <section className="bg-white rounded-2xl border border-stone-200 p-4">
+      <section className="missing-marks-print-area bg-white rounded-2xl border border-stone-200 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-display font-bold">Subjects without marks</h2>
             <p className="text-sm text-black/60 mt-1">
-              Find subjects with no marks recorded for any student in the selected term across all classes
-              {selectedAcademicYear ? ` for ${selectedAcademicYear}` : ""}.
+              No marks recorded for any student in {termInfo.label}, across all classes
+              {selectedAcademicYear ? ` for ${selectedAcademicYear}` : " and academic years"}.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowMissingMarks((visible) => !visible)}
-            disabled={loading || (missingMarksLoading && !showMissingMarks)}
-            className="px-4 py-2.5 rounded-xl bg-brand/10 text-brand text-sm font-semibold hover:bg-brand/15 disabled:opacity-50"
-          >
-            {missingMarksLoading ? "Checking..." : showMissingMarks ? "Hide subjects" : "View subjects without marks"}
-          </button>
+          <div className="missing-marks-no-print flex flex-wrap items-center gap-2">
+            {showMissingMarks && missingMarkRows.length > 0 && !missingMarksLoading && (
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-stone-200 text-sm font-semibold hover:bg-stone-50"
+              >
+                <Printer className="size-4" /> Print list
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowMissingMarks((visible) => !visible)}
+              disabled={loading || (missingMarksLoading && !showMissingMarks)}
+              className="px-4 py-2.5 rounded-xl bg-brand/10 text-brand text-sm font-semibold hover:bg-brand/15 disabled:opacity-50"
+            >
+              {missingMarksLoading ? "Checking..." : showMissingMarks ? "Hide subjects" : "View subjects without marks"}
+            </button>
+          </div>
         </div>
 
         {showMissingMarks && (
@@ -1342,9 +1353,34 @@ export function ReportCardsIndex() {
 
       <style>{`
         @media print {
-          @page { size: A4; margin: 6mm; }
+          @page { size: A4; margin: 10mm; }
           body { background: white !important; }
-          .no-print { display: none !important; }
+          body * { visibility: hidden !important; }
+          .missing-marks-print-area,
+          .missing-marks-print-area * { visibility: visible !important; }
+          .missing-marks-print-area {
+            position: fixed !important;
+            left: 0 !important;
+            top: 0 !important;
+            width: 100% !important;
+            margin: 0 !important;
+            border: 0 !important;
+            border-radius: 0 !important;
+            overflow: visible !important;
+            box-shadow: none !important;
+            background: white !important;
+          }
+          .missing-marks-print-area .overflow-hidden,
+          .missing-marks-print-area .overflow-x-auto { overflow: visible !important; }
+          .missing-marks-no-print { display: none !important; }
+          .missing-marks-print-area thead { display: table-header-group; }
+          .missing-marks-print-area th,
+          .missing-marks-print-area td {
+            border: 1px solid #999 !important;
+            padding: 8px !important;
+            color: black !important;
+          }
+          .missing-marks-print-area tr { break-inside: avoid; }
         }
       `}</style>
     </div>

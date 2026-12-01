@@ -96,7 +96,6 @@ const formatSequence = (seq: number): string => {
 
 // Local storage keys
 const MARKS_STORAGE_KEY = "mams-draft-marks";
-const LAST_SAVED_KEY = "mams-last-saved";
 
 export function MarkEntry() {
   const user = currentUser();
@@ -110,6 +109,7 @@ export function MarkEntry() {
   const [marks, setMarks] = useState<Mark[]>([]);
   const [loading, setLoading] = useState(true);
   const [classDataLoading, setClassDataLoading] = useState(false);
+  const [loadedClassId, setLoadedClassId] = useState("");
   const [saving, setSaving] = useState(false);
   const [teacher, setTeacher] = useState<Teacher | null>(null);
   const [autoSaveStatus, setAutoSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
@@ -121,12 +121,23 @@ export function MarkEntry() {
   const [subjectId, setSubjectId] = useState<string>("");
   const [sequence, setSequence] = useState<number>(1);
   const [searchTerm, setSearchTerm] = useState("");
+  const [scoresSelectionKey, setScoresSelectionKey] = useState("");
 
   // Scores state
   const [scores, setScores] = useState<Record<string, string>>({});
 
   // Auto-save timer ref
   const autoSaveTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const saveInProgressRef = useRef(false);
+  const scoreRevisionRef = useRef(0);
+  const activeSelectionKeyRef = useRef("");
+  const activeClassIdRef = useRef("");
+  const autoSaveFailedKeyRef = useRef("");
+  const persistScoresRef = useRef<(manual: boolean) => Promise<void>>(async () => {});
+
+  const selectionKey = classId && subjectId ? `${classId}_${subjectId}_${sequence}` : "";
+  activeSelectionKeyRef.current = selectionKey;
+  activeClassIdRef.current = classId;
 
   // Get teacher profile from localStorage
   useEffect(() => {
@@ -255,12 +266,14 @@ export function MarkEntry() {
     if (!classId) {
       setStudents([]);
       setMarks([]);
+      setLoadedClassId("");
       setClassDataLoading(false);
       return;
     }
 
     let cancelled = false;
     setClassDataLoading(true);
+    setLoadedClassId("");
     Promise.all([
       axios.get(`${API_BASE}/students/class/${classId}`),
       axios.get(`${API_BASE}/marks`, { params: { classId } }),
@@ -283,6 +296,9 @@ export function MarkEntry() {
           academicyear: mark.academicyear || mark.academicYear || "",
         })));
       }
+      if (studentsRes.data.success && marksRes.data.success) {
+        setLoadedClassId(classId);
+      }
     }).catch((error: any) => {
       if (!cancelled) {
         console.error("Error fetching selected class marks:", error);
@@ -303,20 +319,20 @@ export function MarkEntry() {
 
   // Load marks for current selection
   useEffect(() => {
-    if (!classId || !subjectId || !sequence) return;
+    if (!classId || !subjectId || !sequence || loadedClassId !== classId) return;
 
     const draftKey = `${classId}_${subjectId}_${sequence}`;
+    if (scoresSelectionKey === draftKey) return;
+
     const savedDrafts = JSON.parse(localStorage.getItem(MARKS_STORAGE_KEY) || "{}");
     const draftData = savedDrafts[draftKey];
 
     if (draftData) {
       setScores(draftData);
+      setScoresSelectionKey(draftKey);
       setHasUnsavedChanges(true);
-      setAutoSaveStatus("saved");
-      const lastSavedTime = localStorage.getItem(LAST_SAVED_KEY);
-      if (lastSavedTime) {
-        setLastSaved(lastSavedTime);
-      }
+      setAutoSaveStatus("idle");
+      setLastSaved(null);
     } else {
       const nextScores: Record<string, string> = {};
       for (const student of classStudents) {
@@ -329,63 +345,53 @@ export function MarkEntry() {
         nextScores[student.id] = existingMark ? String(existingMark.score) : "";
       }
       setScores(nextScores);
+      setScoresSelectionKey(draftKey);
       setHasUnsavedChanges(false);
       setAutoSaveStatus("idle");
+      setLastSaved(null);
     }
-  }, [classStudents, subjectId, sequence, marks, classId]);
+  }, [classStudents, subjectId, sequence, marks, classId, loadedClassId, scoresSelectionKey]);
 
-  // Auto-save effect
+  // Keep a local recovery copy, then sync the selected marks to the server after typing pauses.
   useEffect(() => {
     if (autoSaveTimerRef.current) {
       clearTimeout(autoSaveTimerRef.current);
     }
 
-    if (Object.values(scores).some(v => v !== "") && !saving && classId && subjectId) {
-      setHasUnsavedChanges(true);
-      setAutoSaveStatus("saving");
-
-      autoSaveTimerRef.current = setTimeout(() => {
-        autoSaveToLocal();
-      }, 3000);
+    if (autoSaveFailedKeyRef.current !== selectionKey) {
+      autoSaveFailedKeyRef.current = "";
     }
+
+    if (!selectionKey || scoresSelectionKey !== selectionKey || !hasUnsavedChanges) return;
+
+    try {
+      const savedDrafts = JSON.parse(localStorage.getItem(MARKS_STORAGE_KEY) || "{}");
+      savedDrafts[selectionKey] = scores;
+      localStorage.setItem(MARKS_STORAGE_KEY, JSON.stringify(savedDrafts));
+    } catch (error) {
+      console.error("Unable to keep a local backup of mark changes:", error);
+    }
+
+    if (saving || autoSaveFailedKeyRef.current === selectionKey) return;
+
+    setAutoSaveStatus("saving");
+    autoSaveTimerRef.current = setTimeout(() => {
+      void persistScoresRef.current(false);
+    }, 1200);
 
     return () => {
       if (autoSaveTimerRef.current) {
         clearTimeout(autoSaveTimerRef.current);
       }
     };
-  }, [scores, saving, classId, subjectId]);
+  }, [scores, scoresSelectionKey, hasUnsavedChanges, saving, selectionKey]);
 
-  // Auto-save to localStorage
-  const autoSaveToLocal = () => {
-    try {
-      const draftKey = `${classId}_${subjectId}_${sequence}`;
-      const savedDrafts = JSON.parse(localStorage.getItem(MARKS_STORAGE_KEY) || "{}");
-
-      const hasMarks = Object.values(scores).some(v => v !== "");
-      if (!hasMarks) {
-        delete savedDrafts[draftKey];
-        localStorage.setItem(MARKS_STORAGE_KEY, JSON.stringify(savedDrafts));
-        setAutoSaveStatus("idle");
-        setHasUnsavedChanges(false);
-        return;
-      }
-
-      savedDrafts[draftKey] = scores;
-      localStorage.setItem(MARKS_STORAGE_KEY, JSON.stringify(savedDrafts));
-
-      const now = new Date().toLocaleTimeString();
-      localStorage.setItem(LAST_SAVED_KEY, now);
-      setLastSaved(now);
-      setAutoSaveStatus("saved");
-      setHasUnsavedChanges(true);
-
-      console.log("📝 Auto-saved marks to localStorage");
-    } catch (error) {
-      console.error("Error auto-saving to localStorage:", error);
-      setAutoSaveStatus("error");
+  // Keep timers from saving a previous selection after the user switches class, subject, or sequence.
+  useEffect(() => () => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
     }
-  };
+  }, []);
 
   // Stats
   const numericScores = useMemo(
@@ -425,112 +431,158 @@ export function MarkEntry() {
         return;
       }
     }
-    setScores((s) => ({ ...s, [studentId]: raw }));
+    scoreRevisionRef.current += 1;
+    autoSaveFailedKeyRef.current = "";
+    setScores((currentScores) => ({ ...currentScores, [studentId]: raw }));
     setHasUnsavedChanges(true);
+    setAutoSaveStatus("idle");
   };
 
-  const saveAll = async () => {
+  const persistScores = async (manual: boolean) => {
+    if (saveInProgressRef.current) return;
     if (!subjectId) {
-      toast.error("Pick a subject first");
+      if (manual) toast.error("Pick a subject first");
       return;
     }
     if (!classId) {
-      toast.error("Pick a class first");
+      if (manual) toast.error("Pick a class first");
       return;
     }
 
+    const targetSelectionKey = `${classId}_${subjectId}_${sequence}`;
+    if (scoresSelectionKey !== targetSelectionKey || loadedClassId !== classId) return;
+    const savedRevision = scoreRevisionRef.current;
+    const savedScores = scores;
+    const formattedSequence = formatSequence(sequence);
+    const recordedBy = teacher?.name || user?.name || "Unknown";
+    const selectedClass = classes.find((schoolClass) => schoolClass.id === classId);
+    const academicYear = selectedClass?.acedemicYear ||
+      teacher?.acedemicYear ||
+      new Date().getFullYear() + "-" + (new Date().getFullYear() + 1);
+    const existingMarks = marks.filter((mark) =>
+      mark.subjectId === subjectId &&
+      mark.classId === classId &&
+      mark.sequence === formattedSequence &&
+      mark.academicyear === academicYear
+    );
+    const existingByStudent = new Map(existingMarks.map((mark) => [mark.studentId, mark]));
+    const newMarks: Omit<Mark, "id">[] = [];
+    const writes: Promise<{ data: { success: boolean; message?: string } }>[] = [];
+    let changedCount = 0;
+
     setSaving(true);
+    saveInProgressRef.current = true;
+    setAutoSaveStatus("saving");
 
     try {
-      const recordedBy = teacher?.name || user?.name || "Unknown";
-      const selectedClass = classes.find(c => c.id === classId);
-      const academicYear = selectedClass?.acedemicYear || teacher?.acedemicYear || new Date().getFullYear() + "-" + (new Date().getFullYear() + 1);
-
-      // Format sequence correctly
-      const formattedSequence = formatSequence(sequence);
-      console.log("📤 Saving with sequence:", formattedSequence);
-
-      const marksToSave = Object.entries(scores)
-        .filter(([, v]) => v !== "" && !isNaN(Number(v)))
-        .map(([studentId, score]) => ({
-          studentId,
-          subjectId,
-          classId,
-          sequence: formattedSequence,
-          academicyear: academicYear,
-          score: Number(score),
-          recordedBy
-        }));
-
-      console.log("📤 Marks to save:", marksToSave);
-
-      if (marksToSave.length === 0) {
-        toast.error("No marks to save");
-        setSaving(false);
-        return;
-      }
-
-      // Delete existing marks for this subject/class/sequence
-      const existingMarks = marks.filter(
-        (m) =>
-          m.subjectId === subjectId &&
-          m.classId === classId &&
-          m.sequence === formattedSequence
-      );
-
       for (const mark of existingMarks) {
-        if (mark.id) {
-          try {
-            await axios.delete(`${API_BASE}/marks/${mark.id}`);
-          } catch (error) {
-            console.error("Error deleting mark:", error);
+        if (Object.prototype.hasOwnProperty.call(savedScores, mark.studentId) &&
+          savedScores[mark.studentId] === "") {
+          if (!mark.id) {
+            throw new Error(`Cannot clear ${mark.studentId}'s mark because its record ID is missing.`);
           }
+          writes.push(axios.delete(`${API_BASE}/marks/${mark.id}`));
+          changedCount += 1;
         }
       }
 
-      // Save new marks
-      const response = await axios.post(`${API_BASE}/marks/bulk`, marksToSave);
+      for (const [studentId, rawScore] of Object.entries(savedScores)) {
+        if (rawScore === "") continue;
 
-      console.log("📥 Save response:", response.data);
-
-      if (response.data.success) {
-        toast.success(`✅ Saved ${marksToSave.length} marks successfully`);
-
-        // Clear local storage draft for this selection
-        const draftKey = `${classId}_${subjectId}_${sequence}`;
-        const savedDrafts = JSON.parse(localStorage.getItem(MARKS_STORAGE_KEY) || "{}");
-        delete savedDrafts[draftKey];
-        localStorage.setItem(MARKS_STORAGE_KEY, JSON.stringify(savedDrafts));
-
-        // Refresh marks
-        const marksRes = await axios.get(`${API_BASE}/marks`, { params: { classId } });
-        if (marksRes.data.success) {
-          const mappedMarks = marksRes.data.data.map((m: any) => ({
-            ...m,
-            id: m._id || m.id,
-            studentId: String(m.studentId),
-            subjectId: String(m.subjectId),
-            classId: String(m.classId),
-          }));
-          setMarks(mappedMarks);
+        const score = Number(rawScore);
+        const existingMark = existingByStudent.get(studentId);
+        if (existingMark) {
+          if (Number(existingMark.score) !== score) {
+            if (!existingMark.id) {
+              throw new Error(`Cannot update ${studentId}'s mark because its record ID is missing.`);
+            }
+            writes.push(axios.patch(`${API_BASE}/marks/${existingMark.id}`, { score, recordedBy }));
+            changedCount += 1;
+          }
+        } else {
+          newMarks.push({
+            studentId,
+            subjectId,
+            classId,
+            sequence: formattedSequence,
+            academicyear: academicYear,
+            score,
+            recordedBy,
+          });
         }
+      }
 
+      if (newMarks.length > 0) {
+        writes.push(axios.post(`${API_BASE}/marks/bulk`, newMarks));
+        changedCount += newMarks.length;
+      }
+
+      const outcomes = await Promise.allSettled(writes.map(async (write) => {
+        const response = await write;
+        if (!response.data.success) {
+          throw new Error(response.data.message || "The server could not save one or more marks.");
+        }
+      }));
+
+      const marksRes = await axios.get(`${API_BASE}/marks`, { params: { classId } });
+      if (!marksRes.data.success) {
+        throw new Error(marksRes.data.message || "Marks were saved, but the updated class marks could not be reloaded.");
+      }
+      const mappedMarks = marksRes.data.data.map((mark: any) => ({
+        ...mark,
+        id: mark._id || mark.id,
+        studentId: String(mark.studentId),
+        subjectId: String(mark.subjectId),
+        classId: String(mark.classId),
+        academicyear: mark.academicyear || mark.academicYear || "",
+      }));
+      if (activeClassIdRef.current === classId) {
+        setMarks(mappedMarks);
+      }
+
+      const failedWrite = outcomes.find((outcome) => outcome.status === "rejected");
+      if (failedWrite?.status === "rejected") {
+        throw failedWrite.reason;
+      }
+
+      if (
+        activeSelectionKeyRef.current === targetSelectionKey &&
+        scoreRevisionRef.current === savedRevision
+      ) {
+        try {
+          const savedDrafts = JSON.parse(localStorage.getItem(MARKS_STORAGE_KEY) || "{}");
+          delete savedDrafts[targetSelectionKey];
+          localStorage.setItem(MARKS_STORAGE_KEY, JSON.stringify(savedDrafts));
+        } catch (error) {
+          console.error("Unable to clear the local mark backup after server save:", error);
+        }
         setHasUnsavedChanges(false);
-        setAutoSaveStatus("idle");
-        setLastSaved(null);
+        setAutoSaveStatus("saved");
+        setLastSaved(new Date().toLocaleTimeString());
+        autoSaveFailedKeyRef.current = "";
       }
+
+      if (manual) toast.success(`Saved ${changedCount} mark change${changedCount === 1 ? "" : "s"} to the server.`);
     } catch (error: any) {
-      console.error("Error saving marks:", error);
-      console.error("Error response:", error.response?.data);
-
-      const errorMessage = error.response?.data?.message || "Failed to save marks";
+      console.error("Error saving marks to server:", error);
+      const errorMessage = error.response?.data?.message || error.message || "Failed to save marks";
       const errorDetails = error.response?.data?.error || "";
-
-      toast.error(`${errorMessage}${errorDetails ? `: ${errorDetails}` : ""}`);
+      if (manual) toast.error(`${errorMessage}${errorDetails ? `: ${errorDetails}` : ""}`);
       setAutoSaveStatus("error");
+      autoSaveFailedKeyRef.current = targetSelectionKey;
+      setHasUnsavedChanges(true);
     } finally {
+      saveInProgressRef.current = false;
       setSaving(false);
     }
+  };
+  persistScoresRef.current = persistScores;
+
+  const saveAll = () => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+    }
+    void persistScoresRef.current(true);
   };
 
   const copyFromPrevious = () => {
@@ -553,8 +605,11 @@ export function MarkEntry() {
         count++;
       }
     }
+    scoreRevisionRef.current += 1;
+    autoSaveFailedKeyRef.current = "";
     setScores(nextScores);
     setHasUnsavedChanges(true);
+    setAutoSaveStatus("idle");
     toast.success(`Copied ${count} marks from Sequence ${prev}`);
   };
 
@@ -563,8 +618,11 @@ export function MarkEntry() {
     for (const student of classStudents) {
       nextScores[student.id] = (Math.round((7 + Math.random() * 12) * 100) / 100).toString();
     }
+    scoreRevisionRef.current += 1;
+    autoSaveFailedKeyRef.current = "";
     setScores(nextScores);
     setHasUnsavedChanges(true);
+    setAutoSaveStatus("idle");
     toast.success("Filled draft marks");
   };
 
@@ -580,9 +638,9 @@ export function MarkEntry() {
   // Get status text
   const getStatusText = () => {
     if (saving) return "Saving to server...";
-    if (autoSaveStatus === "saved") return `Draft saved ${lastSaved ? `at ${lastSaved}` : ""}`;
-    if (autoSaveStatus === "error") return "Auto-save failed";
-    if (autoSaveStatus === "saving") return "Auto-saving...";
+    if (autoSaveStatus === "saved") return `Saved to server ${lastSaved ? `at ${lastSaved}` : ""}`;
+    if (autoSaveStatus === "error") return "Auto-save failed — click Save to retry";
+    if (autoSaveStatus === "saving") return "Auto-saving to server...";
     if (hasUnsavedChanges) return "Unsaved changes";
     return "No changes";
   };
@@ -651,14 +709,20 @@ export function MarkEntry() {
       {hasUnsavedChanges && autoSaveStatus !== "saved" && (
         <div className="bg-yellow-50 border border-yellow-200 rounded-xl px-3 sm:px-4 py-2 text-xs text-yellow-700 flex items-center gap-2">
           <CloudOff className="size-3.5 shrink-0" />
-          <span className="truncate">Unsaved changes. Auto-saving locally.</span>
+          <span className="truncate">
+            {autoSaveStatus === "error"
+              ? "Could not save to the server. Your draft is kept on this device; click Save to retry."
+              : autoSaveStatus === "saving"
+                ? "Saving marks to the server in the background..."
+                : "Unsaved changes. Saving automatically..."}
+          </span>
         </div>
       )}
 
       {autoSaveStatus === "saved" && (
         <div className="bg-green-50 border border-green-200 rounded-xl px-3 sm:px-4 py-2 text-xs text-green-700 flex items-center gap-2">
           <CheckCircle className="size-3.5 shrink-0" />
-          <span className="truncate">Draft saved. Click "Save all" to push to server.</span>
+          <span className="truncate">All marks saved to the server{lastSaved ? ` at ${lastSaved}` : ""}.</span>
         </div>
       )}
 
