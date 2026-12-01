@@ -82,6 +82,14 @@ interface Teacher {
   acedemicYear: string;
 }
 
+interface MissingMarkRow {
+  id: string;
+  className: string;
+  subjectName: string;
+  subjectCode: string;
+  teacherNames: string;
+}
+
 function teacherAssignedToPair(subject: Subject, teacher: Teacher, classId: string): boolean {
   if (Array.isArray(subject.classTeacherAssignments) && subject.classTeacherAssignments.length > 0) {
     return subject.classTeacherAssignments.some(
@@ -222,6 +230,11 @@ export function ReportCardsIndex() {
   const [loadError, setLoadError] = useState("");
   const [teacher, setTeacher] = useState<any>(null);
   const [generatingPDF, setGeneratingPDF] = useState(false);
+  const [showMissingMarks, setShowMissingMarks] = useState(false);
+  const [missingMarkRows, setMissingMarkRows] = useState<MissingMarkRow[]>([]);
+  const [missingMarksLoading, setMissingMarksLoading] = useState(false);
+  const [missingMarksError, setMissingMarksError] = useState("");
+  const [missingMarksRetry, setMissingMarksRetry] = useState(0);
 
   const [classId, setClassId] = useState<string>("");
   const [selectedTerm, setSelectedTerm] = useState<string>("first");
@@ -473,6 +486,84 @@ export function ReportCardsIndex() {
   const displayColumns = useMemo(() => {
     return termInfo?.displayColumns || [];
   }, [termInfo]);
+
+  const classesForMissingMarks = useMemo(
+    () => (isTeacher ? allowedClasses : filteredClasses),
+    [isTeacher, allowedClasses, filteredClasses]
+  );
+
+  useEffect(() => {
+    if (!showMissingMarks) return;
+
+    let cancelled = false;
+    setMissingMarksLoading(true);
+    setMissingMarksError("");
+
+    Promise.all(classesForMissingMarks.map(async (schoolClass) => {
+      const response = await axios.get<{ success: boolean; data: Mark[] }>(`${API_BASE}/marks`, {
+        params: {
+          classId: schoolClass.id,
+          ...(schoolClass.acedemicYear ? { academicYear: schoolClass.acedemicYear } : {}),
+        },
+      });
+
+      if (!response.data.success) {
+        throw new Error(`Could not load marks for ${schoolClass.className}.`);
+      }
+
+      const classMarks = response.data.data.map((mark) => ({
+        ...mark,
+        studentId: String(mark.studentId),
+        subjectId: String(mark.subjectId),
+        classId: String(mark.classId),
+      }));
+      const classSubjects = subjects.filter((subject) =>
+        subject.classIds.includes(schoolClass.id) ||
+        subject.classTeacherAssignments?.some((assignment) => assignment.classId === schoolClass.id)
+      );
+
+      return classSubjects
+        .filter((subject) => !classMarks.some(
+          (mark) => mark.subjectId === subject.id && currentSequences.includes(mark.sequence)
+        ))
+        .map((subject) => {
+          const assignment = subject.classTeacherAssignments?.find(
+            (item) => item.classId === schoolClass.id
+          );
+          const assignedTeacherIds = subject.classTeacherAssignments?.length
+            ? assignment?.teacherIds || []
+            : subject.teacherIds || [];
+          const teacherNames = assignedTeacherIds
+            .map((id) => teachers.find((item) => item.id === id)?.name)
+            .filter((name): name is string => Boolean(name));
+
+          return {
+            id: `${schoolClass.id}-${subject.id}`,
+            className: `${schoolClass.className}${schoolClass.department ? ` ${schoolClass.department}` : ""}`,
+            subjectName: subject.name,
+            subjectCode: subject.code,
+            teacherNames: teacherNames.length > 0 ? teacherNames.join(", ") : "Unassigned",
+          };
+        });
+    })).then((rows) => {
+      if (!cancelled) {
+        setMissingMarkRows(rows.flat().sort((first, second) =>
+          first.className.localeCompare(second.className) ||
+          first.subjectName.localeCompare(second.subjectName)
+        ));
+      }
+    }).catch((error: unknown) => {
+      if (cancelled) return;
+      console.error("Unable to load subjects without marks", error);
+      const message = error instanceof Error ? error.message : "Could not load subjects without marks.";
+      setMissingMarksError(message);
+      toast.error(message);
+    }).finally(() => {
+      if (!cancelled) setMissingMarksLoading(false);
+    });
+
+    return () => { cancelled = true; };
+  }, [showMissingMarks, classesForMissingMarks, subjects, teachers, currentSequences, missingMarksRetry]);
 
   const isThirdTerm = selectedTerm === "third";
 
@@ -1080,6 +1171,76 @@ export function ReportCardsIndex() {
           )}
         </button>
       </div>
+
+      <section className="bg-white rounded-2xl border border-stone-200 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display font-bold">Subjects without marks</h2>
+            <p className="text-sm text-black/60 mt-1">
+              Find subjects with no marks recorded for any student in the selected term across all classes
+              {selectedAcademicYear ? ` for ${selectedAcademicYear}` : ""}.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowMissingMarks((visible) => !visible)}
+            disabled={loading || (missingMarksLoading && !showMissingMarks)}
+            className="px-4 py-2.5 rounded-xl bg-brand/10 text-brand text-sm font-semibold hover:bg-brand/15 disabled:opacity-50"
+          >
+            {missingMarksLoading ? "Checking..." : showMissingMarks ? "Hide subjects" : "View subjects without marks"}
+          </button>
+        </div>
+
+        {showMissingMarks && (
+          <div className="mt-4 border border-stone-200 rounded-xl overflow-hidden">
+            {missingMarksError ? (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-3 bg-red-50 px-4 py-3 text-sm text-red-800">
+                <span>{missingMarksError}</span>
+                <button
+                  type="button"
+                  onClick={() => setMissingMarksRetry((attempt) => attempt + 1)}
+                  className="font-bold underline underline-offset-2"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : missingMarksLoading ? (
+              <div className="flex items-center gap-3 px-4 py-4 text-sm text-black/60" role="status">
+                <div className="size-4 animate-spin rounded-full border-2 border-brand border-t-transparent" />
+                Checking marks for classes...
+              </div>
+            ) : missingMarkRows.length === 0 ? (
+              <p className="px-4 py-4 text-sm text-black/60">
+                No subjects without marks were found for the selected term.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="bg-stone-50 text-left text-[10px] uppercase tracking-widest text-black/50 font-bold">
+                    <tr>
+                      <th className="px-4 py-3">Subject</th>
+                      <th className="px-4 py-3">Teacher(s)</th>
+                      <th className="px-4 py-3">Class</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-stone-100">
+                    {missingMarkRows.map((row) => (
+                      <tr key={row.id} className="hover:bg-stone-50">
+                        <td className="px-4 py-3 font-semibold">
+                          {row.subjectName}
+                          {row.subjectCode && <span className="ml-2 text-xs text-black/40">{row.subjectCode}</span>}
+                        </td>
+                        <td className="px-4 py-3">{row.teacherNames}</td>
+                        <td className="px-4 py-3">{row.className}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
 
       {loadError && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
