@@ -1099,6 +1099,42 @@ export function ReportCardsIndex() {
     `;
   }
 
+  const downloadMissingMarksCsv = () => {
+    const escapeCsv = (value: string) => {
+      const safeValue = /^[\t\r ]*[=+\-@]/.test(value) ? `'${value}` : value;
+      return `"${safeValue.replace(/"/g, '""')}"`;
+    };
+    const rows = [
+      ["Term", termInfo.label],
+      ["Academic year", selectedAcademicYear || "All academic years"],
+      [],
+      ["Subject", "Subject code", "Teacher(s)", "Class"],
+      ...missingMarkRows.map((row) => [
+        row.subjectName,
+        row.subjectCode,
+        row.teacherNames,
+        row.className,
+      ]),
+    ];
+    const csv = rows
+      .map((row) => row.map((cell) => escapeCsv(String(cell ?? ""))).join(","))
+      .join("\r\n");
+    const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const termSlug = selectedTerm.replace(/[^a-z0-9]+/gi, "-").toLowerCase();
+    const yearSlug = selectedAcademicYear
+      ? `-${selectedAcademicYear.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`
+      : "";
+    link.href = url;
+    link.download = `subjects-without-marks-${termSlug}${yearSlug}-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    toast.success(`Downloaded ${missingMarkRows.length} subjects without marks.`);
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -1183,13 +1219,22 @@ export function ReportCardsIndex() {
           </div>
           <div className="missing-marks-no-print flex flex-wrap items-center gap-2">
             {showMissingMarks && missingMarkRows.length > 0 && !missingMarksLoading && (
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-stone-200 text-sm font-semibold hover:bg-stone-50"
-              >
-                <Printer className="size-4" /> Print list
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={downloadMissingMarksCsv}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-stone-200 text-sm font-semibold hover:bg-stone-50"
+                >
+                  <FileSpreadsheet className="size-4" /> Download CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-stone-200 text-sm font-semibold hover:bg-stone-50"
+                >
+                  <Printer className="size-4" /> Print list
+                </button>
+              </>
             )}
             <button
               type="button"
