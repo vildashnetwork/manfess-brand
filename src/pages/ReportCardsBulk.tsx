@@ -5,6 +5,8 @@ import { CompactPageLoader } from "@/components/CompactPageLoader";
 import { toast } from "sonner";
 import axios from "axios";
 import { exportElementsToPdf } from "@/lib/pdf-export";
+import { getStoredSchoolSection } from "@/lib/schoolSystem";
+import { getClassReportSubjects } from "@/lib/report-card-subjects";
 
 const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back.onrender.com/api";
 
@@ -66,17 +68,22 @@ export function ReportCardsBulk() {
   const fetchData = async () => {
     try {
       setLoading(true);
+      const activeSection = getStoredSchoolSection();
       const [subjectsRes, classesRes, teachersRes] = await Promise.all([
-        axios.get(`${API_BASE}/subjects`),
-        axios.get(`${API_BASE}/classes`),
+        axios.get(`${API_BASE}/subjects`, { params: { section: activeSection } }),
+        axios.get(`${API_BASE}/classes`, { params: { section: activeSection } }),
         axios.get(`${API_BASE}/teachers`).catch(() => null), // optional endpoint, fail gracefully
       ]);
       if (subjectsRes.data.success) {
-        const mapped = subjectsRes.data.data.map((s: any) => ({ ...s, id: s._id || s.id }));
+        const mapped = subjectsRes.data.data.map((s: any) => ({
+          ...s,
+          id: String(s._id || s.id),
+          classIds: (s.classIds || []).map(String),
+        }));
         setSubjects(mapped);
       }
       if (classesRes.data.success) {
-        const mapped = classesRes.data.data.map((c: any) => ({ ...c, id: c._id || c.id, className: c.className || c.name }));
+        const mapped = classesRes.data.data.map((c: any) => ({ ...c, id: String(c._id || c.id), className: c.className || c.name }));
         setClasses(mapped);
       }
       if (teachersRes && teachersRes.data && teachersRes.data.success) {
@@ -112,15 +119,25 @@ export function ReportCardsBulk() {
     Promise.all([
       axios.get(`${API_BASE}/students/class/${classId}`),
       axios.get(`${API_BASE}/marks`, {
-        params: { classId, academicYear: cls.acedemicYear || cls.academicYear || "" },
+        params: { classId },
       }),
     ]).then(([studentsRes, marksRes]) => {
       if (cancelled) return;
       if (studentsRes.data.success) {
-        setStudents(studentsRes.data.data.map((student: any) => ({ ...student, id: student._id || student.id })));
+        setStudents(studentsRes.data.data.map((student: any) => ({
+          ...student,
+          id: String(student._id || student.id),
+          classId: String(student.classId),
+        })));
       }
       if (marksRes.data.success) {
-        setMarks(marksRes.data.data.map((mark: any) => ({ ...mark, id: mark._id || mark.id })));
+        setMarks(marksRes.data.data.map((mark: any) => ({
+          ...mark,
+          id: String(mark._id || mark.id),
+          studentId: String(mark.studentId),
+          subjectId: String(mark.subjectId),
+          classId: String(mark.classId),
+        })));
       }
     }).catch((error) => {
       if (!cancelled) {
@@ -132,7 +149,7 @@ export function ReportCardsBulk() {
     });
 
     return () => { cancelled = true; };
-  }, [classId, cls?.acedemicYear, cls?.academicYear]);
+  }, [classId, cls?.id]);
 
   useEffect(() => {
     if (!cls || !classId) {
@@ -184,7 +201,7 @@ export function ReportCardsBulk() {
   }, [students, classId]);
 
   const classSubjects = useMemo(() => {
-    return subjects.filter((s) => s.classIds?.includes(classId));
+    return getClassReportSubjects(subjects, classId);
   }, [subjects, classId]);
 
   // Build report data
@@ -198,7 +215,7 @@ export function ReportCardsBulk() {
         const subjectMarks = marks.filter(
           (m) =>
             m.studentId === student.id &&
-            m.subjectId === subject.id &&
+            subject.reportSubjectIds.includes(m.subjectId) &&
             sequences.includes(m.sequence)
         );
 
@@ -215,7 +232,10 @@ export function ReportCardsBulk() {
 
         // Get class stats for this subject
         const classMarks = marks.filter(
-          (m) => m.subjectId === subject.id && classStudents.some((s) => s.id === m.studentId) && sequences.includes(m.sequence)
+          (m) =>
+            subject.reportSubjectIds.includes(m.subjectId) &&
+            classStudents.some((s) => s.id === m.studentId) &&
+            sequences.includes(m.sequence)
         );
         const classAvg = classMarks.length ? classMarks.reduce((a, b) => a + b.score, 0) / classMarks.length : 0;
         const max = classMarks.length ? Math.max(...classMarks.map((m) => m.score)) : 0;

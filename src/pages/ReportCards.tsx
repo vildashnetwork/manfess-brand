@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import axios from "axios";
 import { currentUser } from "@/lib/auth";
 import { getStoredSchoolSection } from "@/lib/schoolSystem";
+import { getClassReportSubjects } from "@/lib/report-card-subjects";
 import jsPDF from "jspdf";
 import html2canvas from "html2canvas-pro";
 
@@ -48,6 +49,7 @@ interface Subject {
   classIds: string[];
   teacherIds: string[];
   classTeacherAssignments?: { classId: string; teacherIds: string[] }[];
+  reportSubjectIds?: string[];
 }
 
 interface Class {
@@ -255,7 +257,8 @@ export function ReportCardsIndex() {
       if (subjectsRes.data.success) {
         const mappedSubjects = subjectsRes.data.data.map((s: any) => ({
           ...s,
-          id: s._id || s.id
+          id: String(s._id || s.id),
+          classIds: (s.classIds || []).map(String),
         }));
         setSubjects(mappedSubjects);
       }
@@ -263,7 +266,7 @@ export function ReportCardsIndex() {
       if (classesRes.data.success) {
         const mappedClasses = classesRes.data.data.map((c: any) => ({
           ...c,
-          id: c._id || c.id,
+          id: String(c._id || c.id),
           className: c.className || c.name,
           acedemicYear: c.acedemicYear || c.academicYear || ""
         }));
@@ -323,10 +326,9 @@ export function ReportCardsIndex() {
     setStudents([]);
     setMarks([]);
 
-    const params = selectedClass?.acedemicYear ? { academicYear: selectedClass.acedemicYear } : {};
     Promise.all([
       axios.get(`${API_BASE}/students/class/${classId}`),
-      axios.get(`${API_BASE}/marks`, { params: { classId, ...params } }),
+      axios.get(`${API_BASE}/marks`, { params: { classId } }),
     ]).then(([studentsRes, marksRes]) => {
       if (cancelled) return;
       if (studentsRes.data.success) {
@@ -357,7 +359,7 @@ export function ReportCardsIndex() {
     });
 
     return () => { cancelled = true; };
-  }, [classId, selectedClass?.acedemicYear, classDataRetry]);
+  }, [classId, classDataRetry]);
 
   useEffect(() => {
     if (!classId || !selectedAcademicYear) {
@@ -412,7 +414,10 @@ export function ReportCardsIndex() {
   }, [teachers]);
 
   const getTeacherNames = (subject: Subject, forClassId: string): string => {
-    const marksForSubject = marks.filter((m) => m.subjectId === subject.id && m.classId === forClassId);
+    const reportSubjectIds = subject.reportSubjectIds || [subject.id];
+    const marksForSubject = marks.filter((m) =>
+      reportSubjectIds.includes(m.subjectId) && m.classId === forClassId
+    );
     const recordedBy = marksForSubject.find((m) => m.recordedBy)?.recordedBy;
     if (recordedBy) {
       const t = teachers.find((tt) => tt.name === recordedBy || tt.id === recordedBy);
@@ -446,17 +451,10 @@ export function ReportCardsIndex() {
   }, [filteredClasses, isTeacher, teacher, subjects]);
 
   const classSubjects = useMemo(() => {
-    const markedSubjectIds = new Set(
-      marks
-        .filter((mark) => mark.classId === classId)
-        .map((mark) => mark.subjectId)
+    return getClassReportSubjects(subjects, classId).filter((subject) =>
+      !isTeacher || !teacher || teacherAssignedToPair(subject, teacher, classId)
     );
-
-    return subjects.filter((subject) =>
-      (subject.classIds.includes(classId) || markedSubjectIds.has(subject.id)) &&
-      (!isTeacher || !teacher || teacherAssignedToPair(subject, teacher, classId))
-    );
-  }, [subjects, marks, classId, isTeacher, teacher]);
+  }, [subjects, classId, isTeacher, teacher]);
 
   const classStudents = useMemo(() => {
     let filtered = students
@@ -501,10 +499,7 @@ export function ReportCardsIndex() {
 
     Promise.all(classesForMissingMarks.map(async (schoolClass) => {
       const response = await axios.get<{ success: boolean; data: Mark[] }>(`${API_BASE}/marks`, {
-        params: {
-          classId: schoolClass.id,
-          ...(schoolClass.acedemicYear ? { academicYear: schoolClass.acedemicYear } : {}),
-        },
+        params: { classId: schoolClass.id },
       });
 
       if (!response.data.success) {
@@ -517,14 +512,13 @@ export function ReportCardsIndex() {
         subjectId: String(mark.subjectId),
         classId: String(mark.classId),
       }));
-      const classSubjects = subjects.filter((subject) =>
-        subject.classIds.includes(schoolClass.id) ||
-        subject.classTeacherAssignments?.some((assignment) => assignment.classId === schoolClass.id)
-      );
+      const classSubjects = getClassReportSubjects(subjects, schoolClass.id);
 
       return classSubjects
         .filter((subject) => !classMarks.some(
-          (mark) => mark.subjectId === subject.id && currentSequences.includes(mark.sequence)
+          (mark) =>
+            subject.reportSubjectIds.includes(mark.subjectId) &&
+            currentSequences.includes(mark.sequence)
         ))
         .map((subject) => {
           const assignment = subject.classTeacherAssignments?.find(
@@ -584,7 +578,7 @@ export function ReportCardsIndex() {
           const mark = marks.find(
             (m) =>
               m.studentId === student.id &&
-              m.subjectId === subject.id &&
+              subject.reportSubjectIds.includes(m.subjectId) &&
               m.sequence === seq
           );
           sequenceScores[seq] = mark ? mark.score : null;
@@ -631,7 +625,7 @@ export function ReportCardsIndex() {
           const subjectMarks = marks.filter(
             (m) =>
               m.studentId === student.id &&
-              m.subjectId === subject.id &&
+              subject.reportSubjectIds.includes(m.subjectId) &&
               sequences.includes(m.sequence)
           );
           const scores = subjectMarks.map((m) => m.score);
@@ -640,7 +634,10 @@ export function ReportCardsIndex() {
 
         // Get class stats for this subject
         const classMarks = marks.filter(
-          (m) => m.subjectId === subject.id && classStudents.some((s) => s.id === m.studentId) && sequences.includes(m.sequence)
+          (m) =>
+            subject.reportSubjectIds.includes(m.subjectId) &&
+            classStudents.some((s) => s.id === m.studentId) &&
+            sequences.includes(m.sequence)
         );
         const classAvg = classMarks.length ? classMarks.reduce((a, b) => a + b.score, 0) / classMarks.length : 0;
         const max = classMarks.length ? Math.max(...classMarks.map((m) => m.score)) : 0;
@@ -986,14 +983,20 @@ export function ReportCardsIndex() {
               <div style="padding:5px 6px;background:#F6F9F7;border-radius:4px;"><div style="font-size:7px;font-weight:800;color:#718076;letter-spacing:0.06em;">CLASS</div><div style="margin-top:2px;font-size:9px;font-weight:700;color:#183328;">${escapeHtml(ctx.selectedClass?.className || "—")}</div></div>
               <div style="padding:5px 6px;background:#F6F9F7;border-radius:4px;"><div style="font-size:7px;font-weight:800;color:#718076;letter-spacing:0.06em;">DEPARTMENT</div><div style="margin-top:2px;font-size:9px;font-weight:700;color:#183328;">${escapeHtml(data.student.department || ctx.selectedClass?.department || "—")}</div></div>
               <div style="padding:5px 6px;background:#F6F9F7;border-radius:4px;"><div style="font-size:7px;font-weight:800;color:#718076;letter-spacing:0.06em;">GENDER</div><div style="margin-top:2px;font-size:9px;font-weight:700;color:#183328;">${/^(m|male)$/i.test(data.student.gender || "") ? "Male" : /^(f|female)$/i.test(data.student.gender || "") ? "Female" : "—"}</div></div>
-              <div style="padding:5px 6px;background:#F6F9F7;border-radius:4px;"><div style="font-size:7px;font-weight:800;color:#718076;letter-spacing:0.06em;">DATE OF BIRTH</div><div style="margin-top:2px;font-size:9px;font-weight:700;color:#183328;">${escapeHtml(data.student.dob || "—")}</div></div>
+              
+               <!--<div style="padding:5px 6px;background:#F6F9F7;border-radius:4px;">
+              <div style="font-size:7px;font-weight:800;color:#718076;letter-spacing:0.06em;">DATE OF BIRTH</div> 
+             <div style="margin-top:2px;font-size:9px;font-weight:700;color:#183328;">${escapeHtml(data.student.dob || "—")}</div>
+              </div>-->
+              
+              
               <div style="padding:5px 6px;background:#F6F9F7;border-radius:4px;"><div style="font-size:7px;font-weight:800;color:#718076;letter-spacing:0.06em;">POSITION</div><div style="margin-top:2px;font-size:9px;font-weight:700;color:#183328;">${data.rank ? `${ordinal(data.rank)} / ${ctx.classSize}` : "—"}</div></div>
               <div style="padding:5px 6px;background:#F6F9F7;border-radius:4px;"><div style="font-size:7px;font-weight:800;color:#718076;letter-spacing:0.06em;">CLASS SIZE</div><div style="margin-top:2px;font-size:9px;font-weight:700;color:#183328;">${ctx.classSize} learners</div></div>
               <!--
               <div style="padding:5px 6px;background:#F6F9F7;border-radius:4px;"><div style="font-size:7px;font-weight:800;color:#718076;letter-spacing:0.06em;">PARENT / GUARDIAN</div><div style="margin-top:2px;font-size:9px;font-weight:700;color:#183328;">${escapeHtml(data.student.parentName || "—")}</div></div>
               <div style="padding:5px 6px;background:#F6F9F7;border-radius:4px;"><div style="font-size:7px;font-weight:800;color:#718076;letter-spacing:0.06em;">CONTACT</div><div style="margin-top:2px;font-size:9px;font-weight:700;color:#183328;">${escapeHtml(data.student.parentPhone || "—")}</div></div>
               -->
-              <div style="grid-column:1 / -1;padding:5px 6px;background:#F6F9F7;border-radius:4px;"><div style="font-size:7px;font-weight:800;color:#718076;letter-spacing:0.06em;">ADDRESS</div><div style="margin-top:2px;font-size:9px;font-weight:700;color:#183328;">${escapeHtml(data.student.address || "—")}</div></div>
+             <!-- <div style="grid-column:1 / -1;padding:5px 6px;background:#F6F9F7;border-radius:4px;"><div style="font-size:7px;font-weight:800;color:#718076;letter-spacing:0.06em;">ADDRESS</div><div style="margin-top:2px;font-size:9px;font-weight:700;color:#183328;">${escapeHtml(data.student.address || "—")}</div></div>-->
             </div>
           </div>
         </div>
@@ -1213,8 +1216,15 @@ export function ReportCardsIndex() {
           <div>
             <h2 className="font-display font-bold">Subjects without marks</h2>
             <p className="text-sm text-black/60 mt-1">
-              No marks recorded for any student in {termInfo.label}, across all classes
-              {selectedAcademicYear ? ` for ${selectedAcademicYear}` : " and academic years"}.
+              {!showMissingMarks
+                ? "Check assigned subjects across the selected classes for missing marks."
+                : missingMarksLoading
+                  ? `Checking marks for ${termInfo.label}...`
+                  : missingMarksError
+                    ? missingMarksError
+                    : missingMarkRows.length === 0
+                      ? `All assigned subjects have at least one recorded mark in ${termInfo.label}, across all classes${selectedAcademicYear ? ` for ${selectedAcademicYear}` : " and academic years"}.`
+                      : `${missingMarkRows.length} assigned subject${missingMarkRows.length === 1 ? " has" : "s have"} no marks recorded for any student in ${termInfo.label}, across all classes${selectedAcademicYear ? ` for ${selectedAcademicYear}` : " and academic years"}.`}
             </p>
           </div>
           <div className="missing-marks-no-print flex flex-wrap items-center gap-2">

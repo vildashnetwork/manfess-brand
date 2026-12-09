@@ -299,6 +299,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Printer, ArrowLeft, GraduationCap, Download, Calendar } from "lucide-react";
 import { toast } from "sonner";
 import { getStoredSchoolSection } from "@/lib/schoolSystem";
+import { getClassReportSubjects } from "@/lib/report-card-subjects";
 import axios from "axios";
 import jsPDF from "jspdf";
 import "jspdf-autotable";
@@ -373,7 +374,11 @@ export function ReportCard() {
       if (!sourceStudent) throw new Error("Student not found");
       const mappedStudent = { ...sourceStudent, id: String(sourceStudent._id || sourceStudent.id) };
       if (subjectsRes.data.success) {
-        const mapped = subjectsRes.data.data.map((s: any) => ({ ...s, id: s._id || s.id }));
+        const mapped = subjectsRes.data.data.map((s: any) => ({
+          ...s,
+          id: String(s._id || s.id),
+          classIds: (s.classIds || []).map(String),
+        }));
         setSubjects(mapped);
       }
       let mappedClasses: any[] = [];
@@ -388,16 +393,12 @@ export function ReportCard() {
       }
 
       const studentClassId = String(mappedStudent.classId || "");
-      const studentClass = mappedClasses.find((schoolClass) => schoolClass.id === studentClassId);
       if (!studentClassId) throw new Error("Student is not assigned to a class");
 
       const [classStudentsRes, classMarksRes] = await Promise.all([
         axios.get(`${API_BASE}/students/class/${studentClassId}`),
         axios.get(`${API_BASE}/marks`, {
-          params: {
-            classId: studentClassId,
-            ...(studentClass?.acedemicYear ? { academicYear: studentClass.acedemicYear } : {}),
-          },
+          params: { classId: studentClassId },
         }),
       ]);
 
@@ -473,21 +474,28 @@ export function ReportCard() {
     const cls = classes.find((c) => c.id === student.classId);
     if (!cls) return null;
 
-    const classSubjects = subjects.filter((s) => s.classIds?.includes(cls.id));
+    const classSubjects = getClassReportSubjects(subjects, cls.id);
     const term = TERMS.find((t) => t.id === selectedTerm) || TERMS[0];
     const sequences = term.sequences;
 
     // Get student's marks for each subject
     const rows = classSubjects.map((sub) => {
+      const reportSubjectIds: string[] = sub.reportSubjectIds;
       const subMarks = marks.filter(
-        (m) => m.studentId === student.id && m.subjectId === sub.id && sequences.includes(m.sequence)
+        (m) =>
+          m.studentId === student.id &&
+          reportSubjectIds.includes(m.subjectId) &&
+          sequences.includes(m.sequence)
       );
       const subjAvg = subMarks.length ? subMarks.reduce((a, b) => a + b.score, 0) / subMarks.length : 0;
 
       // Class stats for this subject
       const classStudents = students.filter((s) => s.classId === cls.id);
       const classMarks = marks.filter(
-        (m) => m.subjectId === sub.id && classStudents.some((cs) => cs.id === m.studentId) && sequences.includes(m.sequence)
+        (m) =>
+          reportSubjectIds.includes(m.subjectId) &&
+          classStudents.some((cs) => cs.id === m.studentId) &&
+          sequences.includes(m.sequence)
       );
       const classAvg = classMarks.length ? classMarks.reduce((a, b) => a + b.score, 0) / classMarks.length : 0;
       const max = classMarks.length ? Math.max(...classMarks.map((m) => m.score)) : 0;
@@ -495,7 +503,9 @@ export function ReportCard() {
       const { grade, remark } = gradeFor(subjAvg);
 
       // Get teacher name from recordedBy or assigned teacher
-      const recordedBy = marks.filter((m) => m.subjectId === sub.id && m.recordedBy).sort((a, b) => (b.recordedAt || "").localeCompare(a.recordedAt || ""));
+      const recordedBy = marks
+        .filter((m) => reportSubjectIds.includes(m.subjectId) && m.recordedBy)
+        .sort((a, b) => (b.recordedAt || "").localeCompare(a.recordedAt || ""));
       const teacher = recordedBy[0]?.recordedBy || "—";
 
       return {
@@ -521,7 +531,12 @@ export function ReportCard() {
       let sum = 0,
         cw = 0;
       for (const sub of classSubjects) {
-        const sm = marks.filter((m) => m.studentId === s.id && m.subjectId === sub.id && sequences.includes(m.sequence));
+        const sm = marks.filter(
+          (m) =>
+            m.studentId === s.id &&
+            sub.reportSubjectIds.includes(m.subjectId) &&
+            sequences.includes(m.sequence)
+        );
         const a = sm.length ? sm.reduce((x, y) => x + y.score, 0) / sm.length : 0;
         if (a) { sum += a * sub.coefficient; cw += sub.coefficient; }
       }

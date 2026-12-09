@@ -312,7 +312,12 @@ export function MarkEntry() {
   }, [classId]);
 
   useEffect(() => {
-    if (allowedSubjects.length > 0 && !subjectId) {
+    if (allowedSubjects.length === 0) {
+      if (subjectId) setSubjectId("");
+      return;
+    }
+
+    if (!allowedSubjects.some((subject) => subject.id === subjectId)) {
       setSubjectId(allowedSubjects[0].id);
     }
   }, [allowedSubjects, subjectId]);
@@ -374,7 +379,6 @@ export function MarkEntry() {
 
     if (saving || autoSaveFailedKeyRef.current === selectionKey) return;
 
-    setAutoSaveStatus("saving");
     autoSaveTimerRef.current = setTimeout(() => {
       void persistScoresRef.current(false);
     }, 1200);
@@ -397,6 +401,7 @@ export function MarkEntry() {
   const numericScores = useMemo(
     () =>
       Object.values(scores)
+        .filter((value) => value.trim() !== "")
         .map((x) => Number(x))
         .filter((n) => !isNaN(n)),
     [scores]
@@ -407,6 +412,7 @@ export function MarkEntry() {
   const highest = numericScores.length ? Math.max(...numericScores) : 0;
   const lowest = numericScores.length ? Math.min(...numericScores) : 0;
   const submitted = numericScores.length;
+  const isSaveInProgress = saving;
 
   // Input refs for keyboard navigation
   const inputsRef = useRef<HTMLInputElement[]>([]);
@@ -424,6 +430,7 @@ export function MarkEntry() {
   };
 
   const updateScore = (studentId: string, raw: string) => {
+    if (isSaveInProgress) return;
     if (raw !== "") {
       const n = Number(raw);
       if (isNaN(n) || n < 0 || n > 20) {
@@ -586,6 +593,7 @@ export function MarkEntry() {
   };
 
   const copyFromPrevious = () => {
+    if (isSaveInProgress) return;
     if (sequence === 1) {
       toast.info("No previous sequence");
       return;
@@ -614,6 +622,7 @@ export function MarkEntry() {
   };
 
   const fillRandom = () => {
+    if (isSaveInProgress) return;
     const nextScores: Record<string, string> = { ...scores };
     for (const student of classStudents) {
       nextScores[student.id] = (Math.round((7 + Math.random() * 12) * 100) / 100).toString();
@@ -624,25 +633,6 @@ export function MarkEntry() {
     setHasUnsavedChanges(true);
     setAutoSaveStatus("idle");
     toast.success("Filled draft marks");
-  };
-
-  // Get status icon
-  const getStatusIcon = () => {
-    if (saving) return <Loader2 className="size-4 animate-spin text-brand" />;
-    if (autoSaveStatus === "saved") return <CheckCircle className="size-4 text-green-500" />;
-    if (autoSaveStatus === "error") return <AlertCircle className="size-4 text-red-500" />;
-    if (autoSaveStatus === "saving") return <Loader2 className="size-4 animate-spin text-yellow-500" />;
-    return null;
-  };
-
-  // Get status text
-  const getStatusText = () => {
-    if (saving) return "Saving to server...";
-    if (autoSaveStatus === "saved") return `Saved to server ${lastSaved ? `at ${lastSaved}` : ""}`;
-    if (autoSaveStatus === "error") return "Auto-save failed — click Save to retry";
-    if (autoSaveStatus === "saving") return "Auto-saving to server...";
-    if (hasUnsavedChanges) return "Unsaved changes";
-    return "No changes";
   };
 
   if (loading) {
@@ -660,6 +650,53 @@ export function MarkEntry() {
 
   return (
     <div className="space-y-4 sm:space-y-5 px-2 sm:px-0">
+      {(hasUnsavedChanges || saving || autoSaveStatus === "saved") && (
+        <div
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          className={`sticky top-2 z-30 -mx-2 flex items-start gap-3 rounded-xl border px-3 py-3 shadow-lg sm:mx-0 sm:px-4 ${
+            saving
+              ? "border-blue-300 bg-blue-50 text-blue-900"
+              : autoSaveStatus === "error"
+                ? "border-red-300 bg-red-50 text-red-900"
+                : autoSaveStatus === "saved"
+                  ? "border-green-300 bg-green-50 text-green-900"
+                  : "border-amber-300 bg-amber-50 text-amber-950"
+          }`}
+        >
+          {saving ? (
+            <Loader2 className="mt-0.5 size-5 shrink-0 animate-spin" />
+          ) : autoSaveStatus === "error" ? (
+            <AlertCircle className="mt-0.5 size-5 shrink-0" />
+          ) : autoSaveStatus === "saved" ? (
+            <CheckCircle className="mt-0.5 size-5 shrink-0" />
+          ) : (
+            <CloudOff className="mt-0.5 size-5 shrink-0" />
+          )}
+          <div className="min-w-0">
+            <p className="text-sm font-bold sm:text-base">
+              {saving
+                ? "Saving marks — please wait"
+                : autoSaveStatus === "error"
+                  ? "Marks could not be saved"
+                  : autoSaveStatus === "saved"
+                    ? "Marks saved successfully"
+                    : "Unsaved mark changes"}
+            </p>
+            <p className="mt-0.5 text-xs leading-5 sm:text-sm">
+              {saving
+                ? "Editing is paused until the server confirms the save."
+                : autoSaveStatus === "error"
+                  ? "Your draft is safe on this device. Tap Save to retry."
+                  : autoSaveStatus === "saved"
+                    ? `All changes are on the server${lastSaved ? ` (${lastSaved})` : ""}.`
+                    : "Your changes will save automatically in a moment."}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div>
@@ -673,30 +710,27 @@ export function MarkEntry() {
 
         {/* Status and buttons - mobile friendly */}
         <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          <div className="flex items-center gap-2 text-xs text-black/60 order-2 sm:order-1">
-            {getStatusIcon()}
-            <span className="hidden sm:inline">{getStatusText()}</span>
-          </div>
-
-          <div className="flex flex-wrap gap-2 order-1 sm:order-2 w-full sm:w-auto">
+          <div className="flex flex-wrap gap-2 w-full sm:w-auto">
             <button
               onClick={copyFromPrevious}
-              className="flex items-center gap-1 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl border border-stone-200 bg-white text-xs sm:text-sm font-semibold hover:bg-stone-50 flex-1 sm:flex-none justify-center"
+              disabled={isSaveInProgress}
+              className="flex flex-1 items-center justify-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none sm:gap-2 sm:px-4 sm:py-2.5 sm:text-sm"
             >
               <Copy className="size-3.5 sm:size-4" /> <span className="hidden xs:inline">Copy prev.</span>
             </button>
             {!isTeacher && (
               <button
                 onClick={fillRandom}
-                className="flex items-center gap-1 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl border border-stone-200 bg-white text-xs sm:text-sm font-semibold hover:bg-stone-50 flex-1 sm:flex-none justify-center"
+                disabled={isSaveInProgress}
+                className="flex flex-1 items-center justify-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none sm:gap-2 sm:px-4 sm:py-2.5 sm:text-sm"
               >
                 <Wand2 className="size-3.5 sm:size-4" /> <span className="hidden xs:inline">Demo fill</span>
               </button>
             )}
             <button
               onClick={saveAll}
-              disabled={saving || !hasUnsavedChanges}
-              className="flex items-center gap-1 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-brand text-white text-xs sm:text-sm font-semibold hover:bg-brand/90 disabled:opacity-50 disabled:cursor-not-allowed flex-1 sm:flex-none justify-center"
+              disabled={isSaveInProgress || !hasUnsavedChanges}
+              className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-brand px-3 py-2 text-xs font-semibold text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none sm:gap-2 sm:px-4 sm:py-2.5 sm:text-sm"
             >
               {saving ? <Loader2 className="size-3.5 sm:size-4 animate-spin" /> : <Save className="size-3.5 sm:size-4" />}
               {saving ? "Saving..." : "Save"}
@@ -705,39 +739,20 @@ export function MarkEntry() {
         </div>
       </div>
 
-      {/* Status messages */}
-      {hasUnsavedChanges && autoSaveStatus !== "saved" && (
-        <div className="bg-yellow-50 border border-yellow-200 rounded-xl px-3 sm:px-4 py-2 text-xs text-yellow-700 flex items-center gap-2">
-          <CloudOff className="size-3.5 shrink-0" />
-          <span className="truncate">
-            {autoSaveStatus === "error"
-              ? "Could not save to the server. Your draft is kept on this device; click Save to retry."
-              : autoSaveStatus === "saving"
-                ? "Saving marks to the server in the background..."
-                : "Unsaved changes. Saving automatically..."}
-          </span>
-        </div>
-      )}
-
-      {autoSaveStatus === "saved" && (
-        <div className="bg-green-50 border border-green-200 rounded-xl px-3 sm:px-4 py-2 text-xs text-green-700 flex items-center gap-2">
-          <CheckCircle className="size-3.5 shrink-0" />
-          <span className="truncate">All marks saved to the server{lastSaved ? ` at ${lastSaved}` : ""}.</span>
-        </div>
-      )}
-
       {/* Filters - responsive grid */}
       <div className="bg-white rounded-2xl border border-stone-200 p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
         <Select
           label="Class"
           value={classId}
           onChange={setClassId}
+          disabled={isSaveInProgress}
           options={allowedClasses.map((c) => ({ value: c.id, label: c.className + " " + c?.department }))}
         />
         <Select
           label="Subject"
           value={subjectId}
           onChange={setSubjectId}
+          disabled={isSaveInProgress}
           options={allowedSubjects.map((s) => ({
             value: s.id,
             label: `${s.name} (coef ${s.coefficient})`
@@ -747,6 +762,7 @@ export function MarkEntry() {
           label="Sequence"
           value={String(sequence)}
           onChange={(v) => setSequence(Number(v))}
+          disabled={isSaveInProgress}
           options={[1, 2, 3, 4, 5, 6].map((n) => ({
             value: String(n),
             label: `Sequence ${n}`
@@ -761,12 +777,14 @@ export function MarkEntry() {
           type="text"
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
+          disabled={isSaveInProgress}
           placeholder="Search students by name, parent, or admission number..."
           className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-stone-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-brand"
         />
         {searchTerm && (
           <button
             onClick={() => setSearchTerm("")}
+            disabled={isSaveInProgress}
             className="absolute right-3 top-1/2 -translate-y-1/2 text-black/40 hover:text-black/70"
           >
             <X className="size-4" />
@@ -828,6 +846,7 @@ export function MarkEntry() {
                         onChange={(e) => updateScore(student.id, e.target.value)}
                         onKeyDown={(e) => handleKeyDown(e, i)}
                         onFocus={(e) => e.currentTarget.select()}
+                        disabled={isSaveInProgress}
                         type="number"
                         step="0.25"
                         min={0}
@@ -874,11 +893,13 @@ function Select({
   label,
   value,
   onChange,
+  disabled,
   options
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
+  disabled?: boolean;
   options: { value: string; label: string }[];
 }) {
   return (
@@ -889,7 +910,8 @@ function Select({
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="mt-1 w-full px-2 sm:px-3 py-2 sm:py-2.5 rounded-xl border border-stone-200 bg-white text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-brand"
+        disabled={disabled}
+        className="mt-1 w-full rounded-xl border border-stone-200 bg-white px-2 py-2 text-xs font-semibold focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/30 disabled:cursor-not-allowed disabled:opacity-60 sm:px-3 sm:py-2.5 sm:text-sm"
       >
         {options.length === 0 && <option value="">— none —</option>}
         {options.map((o) => (
