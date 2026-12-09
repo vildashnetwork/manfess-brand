@@ -688,7 +688,7 @@ export function MarkEntry() {
               {saving
                 ? "Editing is paused until the server confirms the save."
                 : autoSaveStatus === "error"
-                  ? "Your draft is safe on this device. Tap Save to retry."
+                  ? "Your marks are still on screen. Tap Save to retry."
                   : autoSaveStatus === "saved"
                     ? `All changes are on the server${lastSaved ? ` (${lastSaved})` : ""}.`
                     : "Your changes will save automatically in a moment."}
@@ -779,7 +779,7 @@ export function MarkEntry() {
           onChange={(e) => setSearchTerm(e.target.value)}
           disabled={isSaveInProgress}
           placeholder="Search students by name, parent, or admission number..."
-          className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-stone-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-brand"
+          className="w-full rounded-xl border border-stone-200 bg-white py-2.5 pl-10 pr-10 text-sm focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/30 disabled:cursor-not-allowed disabled:opacity-60"
         />
         {searchTerm && (
           <button
@@ -851,7 +851,7 @@ export function MarkEntry() {
                         step="0.25"
                         min={0}
                         max={20}
-                        className="w-16 sm:w-24 px-2 sm:px-3 py-1 sm:py-1.5 text-center font-display font-bold rounded-lg border border-stone-200 bg-stone-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-brand text-xs sm:text-sm"
+                        className="w-16 rounded-lg border border-stone-200 bg-stone-50 px-2 py-1 text-center font-display text-xs font-bold focus:border-brand focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/30 disabled:cursor-not-allowed disabled:opacity-60 sm:w-24 sm:px-3 sm:py-1.5 sm:text-sm"
                         placeholder="—"
                       />
                     </td>
