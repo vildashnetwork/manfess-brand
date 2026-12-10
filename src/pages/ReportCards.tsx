@@ -405,10 +405,6 @@ export function ReportCardsIndex() {
     return classes.filter(c => c.acedemicYear === selectedAcademicYear);
   }, [classes, selectedAcademicYear]);
 
-  const getTeacherNames = (subject: Subject, forClassId: string): string => {
-    return getClassSubjectTeacherNames(subject, forClassId, teachers);
-  };
-
   const allowedClasses = useMemo(() => {
     if (isTeacher && teacher) {
       return filteredClasses.filter((schoolClass) =>
@@ -623,7 +619,7 @@ export function ReportCardsIndex() {
           classAvg,
           max,
           min,
-          teacher: getTeacherNames(subject, classId),
+          teacher: getClassSubjectTeacherNames(subject, classId, teachers),
           grade: avg > 0 ? gradeFor(avg).grade : "-",
           remark: avg > 0 ? gradeFor(avg).remark : "-",
         });
@@ -665,7 +661,7 @@ export function ReportCardsIndex() {
         status: d.overallAverage >= 10 ? "Promoted" : "Repeat",
       }))
       .sort((first, second) => first.rank - second.rank || first.student.fullName.localeCompare(second.student.fullName));
-  }, [classStudents, classSubjects, marks, currentSequences, selectedTerm, attendanceSummaries]);
+  }, [classStudents, classSubjects, marks, currentSequences, selectedTerm, attendanceSummaries, teachers, classId]);
 
   const stats = useMemo(() => {
     const avgs = reportData.map((d) => d.overallAverage);

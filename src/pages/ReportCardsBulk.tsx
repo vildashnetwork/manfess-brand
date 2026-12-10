@@ -180,9 +180,6 @@ export function ReportCardsBulk() {
     return () => { cancelled = true; };
   }, [classId, cls?.acedemicYear, cls?.academicYear, termId]);
 
-  const getTeacherName = (subject: any, forClassId: string): string =>
-    getClassSubjectTeacherNames(subject, forClassId, teachers);
-
   const classStudents = useMemo(() => {
     return students
       .filter((s) => s.classId === classId)
@@ -235,7 +232,7 @@ export function ReportCardsBulk() {
           name: subject.name,
           code: subject.code,
           coefficient: subject.coefficient,
-          teacherName: getTeacherName(subject, classId),
+          teacherName: getClassSubjectTeacherNames(subject, classId, teachers),
           scores,
           sequenceScores,
           average: avg,
