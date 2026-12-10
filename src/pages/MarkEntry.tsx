@@ -78,16 +78,6 @@ interface Teacher {
   acedemicYear: string;
 }
 
-// Grade function
-function gradeFor(score: number): { grade: string; remark: string } {
-  if (score >= 16) return { grade: "A", remark: "Excellent" };
-  if (score >= 14) return { grade: "B", remark: "Very Good" };
-  if (score >= 12) return { grade: "C", remark: "Good" };
-  if (score >= 10) return { grade: "D", remark: "Average" };
-  if (score >= 8) return { grade: "E", remark: "Below Average" };
-  return { grade: "F", remark: "Fail" };
-}
-
 // Helper to format sequence
 const formatSequence = (seq: number): string => {
   const suffixes = ["st", "nd", "rd", "th", "th", "th"];
@@ -119,12 +109,13 @@ export function MarkEntry() {
   // Filter states
   const [classId, setClassId] = useState<string>("");
   const [subjectId, setSubjectId] = useState<string>("");
-  const [sequence, setSequence] = useState<number>(1);
+  const [termSequence, setTermSequence] = useState<number>(1);
   const [searchTerm, setSearchTerm] = useState("");
   const [scoresSelectionKey, setScoresSelectionKey] = useState("");
 
   // Scores state
   const [scores, setScores] = useState<Record<string, string>>({});
+  const [secondSequenceScores, setSecondSequenceScores] = useState<Record<string, string>>({});
 
   // Auto-save timer ref
   const autoSaveTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -135,7 +126,7 @@ export function MarkEntry() {
   const autoSaveFailedKeyRef = useRef("");
   const persistScoresRef = useRef<(manual: boolean) => Promise<void>>(async () => {});
 
-  const selectionKey = classId && subjectId ? `${classId}_${subjectId}_${sequence}` : "";
+  const selectionKey = classId && subjectId ? `${classId}_${subjectId}_${termSequence}` : "";
   activeSelectionKeyRef.current = selectionKey;
   activeClassIdRef.current = classId;
 
@@ -322,40 +313,39 @@ export function MarkEntry() {
     }
   }, [allowedSubjects, subjectId]);
 
-  // Load marks for current selection
+  // Load both sequence mark sets for the selected term.
   useEffect(() => {
-    if (!classId || !subjectId || !sequence || loadedClassId !== classId) return;
+    if (!classId || !subjectId || !termSequence || loadedClassId !== classId) return;
 
-    const draftKey = `${classId}_${subjectId}_${sequence}`;
-    if (scoresSelectionKey === draftKey) return;
+    const firstSequenceKey = `${classId}_${subjectId}_${termSequence}`;
+    const secondSequenceKey = `${classId}_${subjectId}_${termSequence + 1}`;
+    if (scoresSelectionKey === firstSequenceKey) return;
 
     const savedDrafts = JSON.parse(localStorage.getItem(MARKS_STORAGE_KEY) || "{}");
-    const draftData = savedDrafts[draftKey];
-
-    if (draftData) {
-      setScores(draftData);
-      setScoresSelectionKey(draftKey);
-      setHasUnsavedChanges(true);
-      setAutoSaveStatus("idle");
-      setLastSaved(null);
-    } else {
-      const nextScores: Record<string, string> = {};
+    const loadSequenceScores = (sequenceNumber: number, draftKey: string) => {
+      if (savedDrafts[draftKey]) return savedDrafts[draftKey] as Record<string, string>;
+      const sequenceScores: Record<string, string> = {};
       for (const student of classStudents) {
         const existingMark = marks.find(
-          (m) =>
-            m.studentId === student.id &&
-            m.subjectId === subjectId &&
-            m.sequence === formatSequence(sequence)
+          (mark) =>
+            mark.studentId === student.id &&
+            mark.subjectId === subjectId &&
+            mark.sequence === formatSequence(sequenceNumber)
         );
-        nextScores[student.id] = existingMark ? String(existingMark.score) : "";
+        sequenceScores[student.id] = existingMark ? String(existingMark.score) : "";
       }
-      setScores(nextScores);
-      setScoresSelectionKey(draftKey);
-      setHasUnsavedChanges(false);
-      setAutoSaveStatus("idle");
-      setLastSaved(null);
-    }
-  }, [classStudents, subjectId, sequence, marks, classId, loadedClassId, scoresSelectionKey]);
+      return sequenceScores;
+    };
+
+    const firstDraft = savedDrafts[firstSequenceKey];
+    const secondDraft = savedDrafts[secondSequenceKey];
+    setScores(loadSequenceScores(termSequence, firstSequenceKey));
+    setSecondSequenceScores(loadSequenceScores(termSequence + 1, secondSequenceKey));
+    setScoresSelectionKey(firstSequenceKey);
+    setHasUnsavedChanges(Boolean(firstDraft || secondDraft));
+    setAutoSaveStatus("idle");
+    setLastSaved(null);
+  }, [classStudents, subjectId, termSequence, marks, classId, loadedClassId, scoresSelectionKey]);
 
   // Keep a local recovery copy, then sync the selected marks to the server after typing pauses.
   useEffect(() => {
@@ -372,6 +362,7 @@ export function MarkEntry() {
     try {
       const savedDrafts = JSON.parse(localStorage.getItem(MARKS_STORAGE_KEY) || "{}");
       savedDrafts[selectionKey] = scores;
+      savedDrafts[`${classId}_${subjectId}_${termSequence + 1}`] = secondSequenceScores;
       localStorage.setItem(MARKS_STORAGE_KEY, JSON.stringify(savedDrafts));
     } catch (error) {
       console.error("Unable to keep a local backup of mark changes:", error);
@@ -388,7 +379,7 @@ export function MarkEntry() {
         clearTimeout(autoSaveTimerRef.current);
       }
     };
-  }, [scores, scoresSelectionKey, hasUnsavedChanges, saving, selectionKey]);
+  }, [scores, secondSequenceScores, scoresSelectionKey, hasUnsavedChanges, saving, selectionKey, classId, subjectId, termSequence]);
 
   // Keep timers from saving a previous selection after the user switches class, subject, or sequence.
   useEffect(() => () => {
@@ -400,18 +391,19 @@ export function MarkEntry() {
   // Stats
   const numericScores = useMemo(
     () =>
-      Object.values(scores)
+      [...Object.values(scores), ...Object.values(secondSequenceScores)]
         .filter((value) => value.trim() !== "")
         .map((x) => Number(x))
         .filter((n) => !isNaN(n)),
-    [scores]
+    [scores, secondSequenceScores]
   );
   const avg = numericScores.length
     ? numericScores.reduce((a, b) => a + b, 0) / numericScores.length
     : 0;
   const highest = numericScores.length ? Math.max(...numericScores) : 0;
   const lowest = numericScores.length ? Math.min(...numericScores) : 0;
-  const submitted = numericScores.length;
+  const firstSequenceSubmitted = Object.values(scores).filter((value) => value.trim() !== "").length;
+  const secondSequenceSubmitted = Object.values(secondSequenceScores).filter((value) => value.trim() !== "").length;
   const isSaveInProgress = saving;
 
   // Input refs for keyboard navigation
@@ -429,8 +421,7 @@ export function MarkEntry() {
     }
   };
 
-  const updateScore = (studentId: string, raw: string) => {
-    if (isSaveInProgress) return;
+  const updateScore = (studentId: string, sequenceNumber: number, raw: string) => {
     if (raw !== "") {
       const n = Number(raw);
       if (isNaN(n) || n < 0 || n > 20) {
@@ -440,7 +431,8 @@ export function MarkEntry() {
     }
     scoreRevisionRef.current += 1;
     autoSaveFailedKeyRef.current = "";
-    setScores((currentScores) => ({ ...currentScores, [studentId]: raw }));
+    const update = sequenceNumber === termSequence ? setScores : setSecondSequenceScores;
+    update((currentScores) => ({ ...currentScores, [studentId]: raw }));
     setHasUnsavedChanges(true);
     setAutoSaveStatus("idle");
   };
@@ -456,23 +448,33 @@ export function MarkEntry() {
       return;
     }
 
-    const targetSelectionKey = `${classId}_${subjectId}_${sequence}`;
+    const targetSelectionKey = `${classId}_${subjectId}_${termSequence}`;
     if (scoresSelectionKey !== targetSelectionKey || loadedClassId !== classId) return;
     const savedRevision = scoreRevisionRef.current;
-    const savedScores = scores;
-    const formattedSequence = formatSequence(sequence);
+    const sequenceEntries = [
+      { number: termSequence, sequenceScores: scores },
+      { number: termSequence + 1, sequenceScores: secondSequenceScores },
+    ];
     const recordedBy = teacher?.name || user?.name || "Unknown";
     const selectedClass = classes.find((schoolClass) => schoolClass.id === classId);
     const academicYear = selectedClass?.acedemicYear ||
       teacher?.acedemicYear ||
       new Date().getFullYear() + "-" + (new Date().getFullYear() + 1);
-    const existingMarks = marks.filter((mark) =>
-      mark.subjectId === subjectId &&
-      mark.classId === classId &&
-      mark.sequence === formattedSequence &&
-      mark.academicyear === academicYear
+    const existingBySequence = new Map(
+      sequenceEntries.map(({ number }) => [
+        number,
+        new Map(
+          marks
+            .filter((mark) =>
+              mark.subjectId === subjectId &&
+              mark.classId === classId &&
+              mark.sequence === formatSequence(number) &&
+              mark.academicyear === academicYear
+            )
+            .map((mark) => [mark.studentId, mark])
+        ),
+      ])
     );
-    const existingByStudent = new Map(existingMarks.map((mark) => [mark.studentId, mark]));
     const newMarks: Omit<Mark, "id">[] = [];
     const writes: Promise<{ data: { success: boolean; message?: string } }>[] = [];
     let changedCount = 0;
@@ -482,40 +484,43 @@ export function MarkEntry() {
     setAutoSaveStatus("saving");
 
     try {
-      for (const mark of existingMarks) {
-        if (Object.prototype.hasOwnProperty.call(savedScores, mark.studentId) &&
-          savedScores[mark.studentId] === "") {
-          if (!mark.id) {
-            throw new Error(`Cannot clear ${mark.studentId}'s mark because its record ID is missing.`);
-          }
-          writes.push(axios.delete(`${API_BASE}/marks/${mark.id}`));
-          changedCount += 1;
-        }
-      }
-
-      for (const [studentId, rawScore] of Object.entries(savedScores)) {
-        if (rawScore === "") continue;
-
-        const score = Number(rawScore);
-        const existingMark = existingByStudent.get(studentId);
-        if (existingMark) {
-          if (Number(existingMark.score) !== score) {
-            if (!existingMark.id) {
-              throw new Error(`Cannot update ${studentId}'s mark because its record ID is missing.`);
+      for (const { number, sequenceScores } of sequenceEntries) {
+        const existingByStudent = existingBySequence.get(number)!;
+        for (const mark of existingByStudent.values()) {
+          if (Object.prototype.hasOwnProperty.call(sequenceScores, mark.studentId) &&
+            sequenceScores[mark.studentId] === "") {
+            if (!mark.id) {
+              throw new Error(`Cannot clear ${mark.studentId}'s mark because its record ID is missing.`);
             }
-            writes.push(axios.patch(`${API_BASE}/marks/${existingMark.id}`, { score, recordedBy }));
+            writes.push(axios.delete(`${API_BASE}/marks/${mark.id}`));
             changedCount += 1;
           }
-        } else {
-          newMarks.push({
-            studentId,
-            subjectId,
-            classId,
-            sequence: formattedSequence,
-            academicyear: academicYear,
-            score,
-            recordedBy,
-          });
+        }
+
+        for (const [studentId, rawScore] of Object.entries(sequenceScores)) {
+          if (rawScore === "") continue;
+
+          const score = Number(rawScore);
+          const existingMark = existingByStudent.get(studentId);
+          if (existingMark) {
+            if (Number(existingMark.score) !== score) {
+              if (!existingMark.id) {
+                throw new Error(`Cannot update ${studentId}'s mark because its record ID is missing.`);
+              }
+              writes.push(axios.patch(`${API_BASE}/marks/${existingMark.id}`, { score, recordedBy }));
+              changedCount += 1;
+            }
+          } else {
+            newMarks.push({
+              studentId,
+              subjectId,
+              classId,
+              sequence: formatSequence(number),
+              academicyear: academicYear,
+              score,
+              recordedBy,
+            });
+          }
         }
       }
 
@@ -559,6 +564,7 @@ export function MarkEntry() {
         try {
           const savedDrafts = JSON.parse(localStorage.getItem(MARKS_STORAGE_KEY) || "{}");
           delete savedDrafts[targetSelectionKey];
+          delete savedDrafts[`${classId}_${subjectId}_${termSequence + 1}`];
           localStorage.setItem(MARKS_STORAGE_KEY, JSON.stringify(savedDrafts));
         } catch (error) {
           console.error("Unable to clear the local mark backup after server save:", error);
@@ -586,6 +592,7 @@ export function MarkEntry() {
   persistScoresRef.current = persistScores;
 
   const saveAll = () => {
+    if (saveInProgressRef.current) return;
     if (autoSaveTimerRef.current) {
       clearTimeout(autoSaveTimerRef.current);
     }
@@ -593,43 +600,56 @@ export function MarkEntry() {
   };
 
   const copyFromPrevious = () => {
-    if (isSaveInProgress) return;
-    if (sequence === 1) {
-      toast.info("No previous sequence");
+    if (termSequence === 1) {
+      toast.info("There is no previous term to copy from");
       return;
     }
-    const prev = sequence - 1;
+    const previousFirstSequence = termSequence - 2;
     const nextScores: Record<string, string> = { ...scores };
+    const nextSecondSequenceScores: Record<string, string> = { ...secondSequenceScores };
     let count = 0;
     for (const student of classStudents) {
-      const existingMark = marks.find(
+      const previousFirstMark = marks.find(
         (m) =>
           m.studentId === student.id &&
           m.subjectId === subjectId &&
-          m.sequence === formatSequence(prev)
+          m.sequence === formatSequence(previousFirstSequence)
       );
-      if (existingMark) {
-        nextScores[student.id] = String(existingMark.score);
+      const previousSecondMark = marks.find(
+        (m) =>
+          m.studentId === student.id &&
+          m.subjectId === subjectId &&
+          m.sequence === formatSequence(previousFirstSequence + 1)
+      );
+      if (previousFirstMark) {
+        nextScores[student.id] = String(previousFirstMark.score);
+        count += 1;
+      }
+      if (previousSecondMark) {
+        nextSecondSequenceScores[student.id] = String(previousSecondMark.score);
         count++;
       }
     }
     scoreRevisionRef.current += 1;
     autoSaveFailedKeyRef.current = "";
     setScores(nextScores);
+    setSecondSequenceScores(nextSecondSequenceScores);
     setHasUnsavedChanges(true);
     setAutoSaveStatus("idle");
-    toast.success(`Copied ${count} marks from Sequence ${prev}`);
+    toast.success(`Copied ${count} marks from the previous term`);
   };
 
   const fillRandom = () => {
-    if (isSaveInProgress) return;
     const nextScores: Record<string, string> = { ...scores };
+    const nextSecondSequenceScores: Record<string, string> = { ...secondSequenceScores };
     for (const student of classStudents) {
       nextScores[student.id] = (Math.round((7 + Math.random() * 12) * 100) / 100).toString();
+      nextSecondSequenceScores[student.id] = (Math.round((7 + Math.random() * 12) * 100) / 100).toString();
     }
     scoreRevisionRef.current += 1;
     autoSaveFailedKeyRef.current = "";
     setScores(nextScores);
+    setSecondSequenceScores(nextSecondSequenceScores);
     setHasUnsavedChanges(true);
     setAutoSaveStatus("idle");
     toast.success("Filled draft marks");
@@ -677,7 +697,7 @@ export function MarkEntry() {
           <div className="min-w-0">
             <p className="text-sm font-bold sm:text-base">
               {saving
-                ? "Saving marks — please wait"
+                ? "Saving marks"
                 : autoSaveStatus === "error"
                   ? "Marks could not be saved"
                   : autoSaveStatus === "saved"
@@ -686,7 +706,7 @@ export function MarkEntry() {
             </p>
             <p className="mt-0.5 text-xs leading-5 sm:text-sm">
               {saving
-                ? "Editing is paused until the server confirms the save."
+                ? "You can keep entering marks while this save finishes."
                 : autoSaveStatus === "error"
                   ? "Your marks are still on screen. Tap Save to retry."
                   : autoSaveStatus === "saved"
@@ -713,16 +733,14 @@ export function MarkEntry() {
           <div className="flex flex-wrap gap-2 w-full sm:w-auto">
             <button
               onClick={copyFromPrevious}
-              disabled={isSaveInProgress}
-              className="flex flex-1 items-center justify-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none sm:gap-2 sm:px-4 sm:py-2.5 sm:text-sm"
+              className="flex flex-1 items-center justify-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold hover:bg-stone-50 sm:flex-none sm:gap-2 sm:px-4 sm:py-2.5 sm:text-sm"
             >
               <Copy className="size-3.5 sm:size-4" /> <span className="hidden xs:inline">Copy prev.</span>
             </button>
             {!isTeacher && (
               <button
                 onClick={fillRandom}
-                disabled={isSaveInProgress}
-                className="flex flex-1 items-center justify-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none sm:gap-2 sm:px-4 sm:py-2.5 sm:text-sm"
+                className="flex flex-1 items-center justify-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold hover:bg-stone-50 sm:flex-none sm:gap-2 sm:px-4 sm:py-2.5 sm:text-sm"
               >
                 <Wand2 className="size-3.5 sm:size-4" /> <span className="hidden xs:inline">Demo fill</span>
               </button>
@@ -759,14 +777,15 @@ export function MarkEntry() {
           }))}
         />
         <Select
-          label="Sequence"
-          value={String(sequence)}
-          onChange={(v) => setSequence(Number(v))}
+          label="Term"
+          value={String(termSequence)}
+          onChange={(v) => setTermSequence(Number(v))}
           disabled={isSaveInProgress}
-          options={[1, 2, 3, 4, 5, 6].map((n) => ({
-            value: String(n),
-            label: `Sequence ${n}`
-          }))}
+          options={[
+            { value: "1", label: "First Term · Sequences 1 & 2" },
+            { value: "3", label: "Second Term · Sequences 3 & 4" },
+            { value: "5", label: "Third Term · Sequences 5 & 6" },
+          ]}
         />
       </div>
 
@@ -777,14 +796,12 @@ export function MarkEntry() {
           type="text"
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
-          disabled={isSaveInProgress}
           placeholder="Search students by name, parent, or admission number..."
-          className="w-full rounded-xl border border-stone-200 bg-white py-2.5 pl-10 pr-10 text-sm focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/30 disabled:cursor-not-allowed disabled:opacity-60"
+          className="w-full rounded-xl border border-stone-200 bg-white py-2.5 pl-10 pr-10 text-sm focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/30"
         />
         {searchTerm && (
           <button
             onClick={() => setSearchTerm("")}
-            disabled={isSaveInProgress}
             className="absolute right-3 top-1/2 -translate-y-1/2 text-black/40 hover:text-black/70"
           >
             <X className="size-4" />
@@ -794,7 +811,10 @@ export function MarkEntry() {
 
       {/* Stats - responsive grid */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
-        <Stat label="Submitted" value={`${submitted}/${classStudents.length}`} />
+        <Stat
+          label={`Submitted · Seq. ${termSequence} / ${termSequence + 1}`}
+          value={`${firstSequenceSubmitted}/${classStudents.length} · ${secondSequenceSubmitted}/${classStudents.length}`}
+        />
         <Stat
           label="Class Average"
           value={avg ? avg.toFixed(2) : "—"}
@@ -816,66 +836,74 @@ export function MarkEntry() {
           )}
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs sm:text-sm">
+        <div>
+          <table className="w-full table-fixed text-xs sm:text-sm">
             <thead className="bg-stone-50 text-left text-[10px] uppercase tracking-widest text-black/50 font-bold">
               <tr>
-                <th className="px-2 sm:px-5 py-2 sm:py-3 w-8 sm:w-12">#</th>
-                <th className="px-2 sm:px-5 py-2 sm:py-3">Student</th>
-                <th className="px-2 sm:px-5 py-2 sm:py-3 w-24 sm:w-32">Mark</th>
-                <th className="px-2 sm:px-5 py-2 sm:py-3 w-16 sm:w-24">Grade</th>
-                <th className="px-2 sm:px-5 py-2 sm:py-3 hidden sm:table-cell">Remark</th>
+                <th className="hidden px-2 py-2 sm:table-cell sm:w-[6%] sm:px-5 sm:py-3">#</th>
+                <th className="w-[46%] px-1 py-2 sm:w-[38%] sm:px-5 sm:py-3">Student</th>
+                <th className="w-[27%] px-1 py-2 text-center sm:w-[28%] sm:px-5 sm:py-3">
+                  <span className="sm:hidden">Seq {termSequence}</span>
+                  <span className="hidden sm:inline">{formatSequence(termSequence).replace(" seq", " Sequence")}</span>
+                </th>
+                <th className="w-[27%] px-1 py-2 text-center sm:w-[28%] sm:px-5 sm:py-3">
+                  <span className="sm:hidden">Seq {termSequence + 1}</span>
+                  <span className="hidden sm:inline">{formatSequence(termSequence + 1).replace(" seq", " Sequence")}</span>
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100">
               {classStudents.map((student, i) => {
-                const raw = scores[student.id] ?? "";
-                const n = Number(raw);
-                const has = raw !== "" && !isNaN(n);
-                const g = has ? gradeFor(n) : null;
+                const firstSequenceScore = scores[student.id] ?? "";
+                const secondSequenceScore = secondSequenceScores[student.id] ?? "";
                 return (
                   <tr key={student.id} className="hover:bg-stone-50">
-                    <td className="px-2 sm:px-5 py-2 text-black/40 font-mono text-[10px] sm:text-xs">{i + 1}</td>
-                    <td className="px-2 sm:px-5 py-2 font-semibold text-xs sm:text-sm">{student.fullName}</td>
-                    <td className="px-2 sm:px-5 py-2">
+                    <td className="hidden px-2 py-2 font-mono text-xs text-black/40 sm:table-cell sm:px-5">{i + 1}</td>
+                    <td className="whitespace-normal break-words px-1 py-2 font-semibold text-xs leading-tight sm:px-5 sm:text-sm">
+                      {student.fullName}
+                    </td>
+                    <td className="px-1 py-2 text-center sm:px-5">
                       <input
                         ref={(el) => {
-                          if (el) inputsRef.current[i] = el;
+                          if (el) inputsRef.current[i * 2] = el;
                         }}
-                        value={raw}
-                        onChange={(e) => updateScore(student.id, e.target.value)}
-                        onKeyDown={(e) => handleKeyDown(e, i)}
+                        aria-label={`${student.fullName}, Sequence ${termSequence}`}
+                        value={firstSequenceScore}
+                        onChange={(e) => updateScore(student.id, termSequence, e.target.value)}
+                        onKeyDown={(e) => handleKeyDown(e, i * 2)}
                         onFocus={(e) => e.currentTarget.select()}
-                        disabled={isSaveInProgress}
                         type="number"
                         step="0.25"
                         min={0}
                         max={20}
-                        className="w-16 rounded-lg border border-stone-200 bg-stone-50 px-2 py-1 text-center font-display text-xs font-bold focus:border-brand focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/30 disabled:cursor-not-allowed disabled:opacity-60 sm:w-24 sm:px-3 sm:py-1.5 sm:text-sm"
+                        className="w-full max-w-16 rounded-lg border border-stone-200 bg-stone-50 px-1 py-1 text-center font-display text-xs font-bold focus:border-brand focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/30 sm:max-w-24 sm:px-3 sm:py-1.5 sm:text-sm"
                         placeholder="—"
                       />
                     </td>
-                    <td className="px-2 sm:px-5 py-2">
-                      {g && (
-                        <span
-                          className={`inline-grid place-items-center size-6 sm:size-7 rounded-full font-bold text-[10px] sm:text-xs ${g.grade === "F"
-                            ? "bg-red-100 text-red-700"
-                            : "bg-brand/10 text-brand"
-                            }`}
-                        >
-                          {g.grade}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-2 sm:px-5 py-2 text-[10px] sm:text-xs text-black/60 hidden sm:table-cell">
-                      {g?.remark ?? ""}
+                    <td className="px-1 py-2 text-center sm:px-5">
+                      <input
+                        ref={(el) => {
+                          if (el) inputsRef.current[i * 2 + 1] = el;
+                        }}
+                        aria-label={`${student.fullName}, Sequence ${termSequence + 1}`}
+                        value={secondSequenceScore}
+                        onChange={(e) => updateScore(student.id, termSequence + 1, e.target.value)}
+                        onKeyDown={(e) => handleKeyDown(e, i * 2 + 1)}
+                        onFocus={(e) => e.currentTarget.select()}
+                        type="number"
+                        step="0.25"
+                        min={0}
+                        max={20}
+                        className="w-full max-w-16 rounded-lg border border-stone-200 bg-stone-50 px-1 py-1 text-center font-display text-xs font-bold focus:border-brand focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/30 sm:max-w-24 sm:px-3 sm:py-1.5 sm:text-sm"
+                        placeholder="—"
+                      />
                     </td>
                   </tr>
                 );
               })}
               {classStudents.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="text-center py-8 sm:py-12 text-black/40 text-xs sm:text-sm">
+                  <td colSpan={4} className="text-center py-8 sm:py-12 text-black/40 text-xs sm:text-sm">
                     {classDataLoading ? "Loading this class's students and marks..." : searchTerm ? `No students found matching "${searchTerm}"` : "No students in this class."}
                   </td>
                 </tr>
