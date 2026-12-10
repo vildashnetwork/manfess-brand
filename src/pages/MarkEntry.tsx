@@ -555,7 +555,7 @@ export function MarkEntry() {
             studentId: String(createdMark.studentId),
             subjectId: String(createdMark.subjectId),
             classId: String(createdMark.classId),
-            academicyear: createdMark.academicyear || createdMark.academicYear || "",
+            academicyear: createdMark.academicyear,
           });
         }
         setMarks([...updatedMarks.values()]);

@@ -1378,10 +1378,10 @@ export function ReportCardsIndex() {
           .missing-marks-print-area,
           .missing-marks-print-area * { visibility: visible !important; }
           .missing-marks-print-area {
-            position: fixed !important;
-            left: 0 !important;
-            top: 0 !important;
-            width: 100% !important;
+            position: static !important;
+            width: auto !important;
+            height: auto !important;
+            max-height: none !important;
             margin: 0 !important;
             border: 0 !important;
             border-radius: 0 !important;
@@ -1392,14 +1392,24 @@ export function ReportCardsIndex() {
           .missing-marks-print-area .overflow-hidden,
           .missing-marks-print-area .overflow-x-auto { overflow: visible !important; }
           .missing-marks-no-print { display: none !important; }
-          .missing-marks-print-area thead { display: table-header-group; }
+          .missing-marks-print-area table {
+            width: 100% !important;
+            border-collapse: collapse !important;
+            page-break-inside: auto !important;
+          }
+          .missing-marks-print-area thead { display: table-header-group !important; }
+          .missing-marks-print-area tbody { display: table-row-group !important; }
           .missing-marks-print-area th,
           .missing-marks-print-area td {
             border: 1px solid #999 !important;
             padding: 8px !important;
             color: black !important;
           }
-          .missing-marks-print-area tr { break-inside: avoid; }
+          .missing-marks-print-area tr {
+            display: table-row !important;
+            break-inside: avoid !important;
+            page-break-inside: avoid !important;
+          }
         }
       `}</style>
     </div>
