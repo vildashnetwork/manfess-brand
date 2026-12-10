@@ -476,7 +476,8 @@ export function MarkEntry() {
       ])
     );
     const newMarks: Omit<Mark, "id">[] = [];
-    const writes: Promise<{ data: { success: boolean; message?: string } }>[] = [];
+    const updates: { id: string; score: number; recordedBy: string }[] = [];
+    const deletes: string[] = [];
     let changedCount = 0;
 
     setSaving(true);
@@ -492,7 +493,7 @@ export function MarkEntry() {
             if (!mark.id) {
               throw new Error(`Cannot clear ${mark.studentId}'s mark because its record ID is missing.`);
             }
-            writes.push(axios.delete(`${API_BASE}/marks/${mark.id}`));
+            deletes.push(mark.id);
             changedCount += 1;
           }
         }
@@ -507,7 +508,7 @@ export function MarkEntry() {
               if (!existingMark.id) {
                 throw new Error(`Cannot update ${studentId}'s mark because its record ID is missing.`);
               }
-              writes.push(axios.patch(`${API_BASE}/marks/${existingMark.id}`, { score, recordedBy }));
+              updates.push({ id: existingMark.id, score, recordedBy });
               changedCount += 1;
             }
           } else {
@@ -524,37 +525,40 @@ export function MarkEntry() {
         }
       }
 
-      if (newMarks.length > 0) {
-        writes.push(axios.post(`${API_BASE}/marks/bulk`, newMarks));
-        changedCount += newMarks.length;
-      }
-
-      const outcomes = await Promise.allSettled(writes.map(async (write) => {
-        const response = await write;
+      changedCount += newMarks.length;
+      let createdMarks: (Mark & { _id?: string })[] = [];
+      if (changedCount > 0) {
+        const response = await axios.post(`${API_BASE}/marks/batch-save`, {
+          updates,
+          creates: newMarks,
+          deletes,
+        });
         if (!response.data.success) {
           throw new Error(response.data.message || "The server could not save one or more marks.");
         }
-      }));
-
-      const marksRes = await axios.get(`${API_BASE}/marks`, { params: { classId } });
-      if (!marksRes.data.success) {
-        throw new Error(marksRes.data.message || "Marks were saved, but the updated class marks could not be reloaded.");
-      }
-      const mappedMarks = marksRes.data.data.map((mark: any) => ({
-        ...mark,
-        id: mark._id || mark.id,
-        studentId: String(mark.studentId),
-        subjectId: String(mark.subjectId),
-        classId: String(mark.classId),
-        academicyear: mark.academicyear || mark.academicYear || "",
-      }));
-      if (activeClassIdRef.current === classId) {
-        setMarks(mappedMarks);
+        createdMarks = response.data.data.created || [];
       }
 
-      const failedWrite = outcomes.find((outcome) => outcome.status === "rejected");
-      if (failedWrite?.status === "rejected") {
-        throw failedWrite.reason;
+      if (activeClassIdRef.current === classId && changedCount > 0) {
+        const updatedMarks = new Map(marks.map((mark) => [mark.id, mark]));
+        for (const id of deletes) updatedMarks.delete(id);
+        for (const update of updates) {
+          const existingMark = updatedMarks.get(update.id);
+          if (existingMark) {
+            updatedMarks.set(update.id, { ...existingMark, score: update.score, recordedBy });
+          }
+        }
+        for (const createdMark of createdMarks) {
+          updatedMarks.set(String(createdMark._id || createdMark.id), {
+            ...createdMark,
+            id: String(createdMark._id || createdMark.id),
+            studentId: String(createdMark.studentId),
+            subjectId: String(createdMark.subjectId),
+            classId: String(createdMark.classId),
+            academicyear: createdMark.academicyear || createdMark.academicYear || "",
+          });
+        }
+        setMarks([...updatedMarks.values()]);
       }
 
       if (
