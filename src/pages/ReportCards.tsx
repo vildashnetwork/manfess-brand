@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import axios from "axios";
 import { currentUser } from "@/lib/auth";
 import { getStoredSchoolSection } from "@/lib/schoolSystem";
-import { getClassReportSubjects } from "@/lib/report-card-subjects";
+import { getClassReportSubjects, getClassSubjectTeacherNames } from "@/lib/report-card-subjects";
 import jsPDF from "jspdf";
 import html2canvas from "html2canvas-pro";
 
@@ -405,40 +405,8 @@ export function ReportCardsIndex() {
     return classes.filter(c => c.acedemicYear === selectedAcademicYear);
   }, [classes, selectedAcademicYear]);
 
-  const teachersMap = useMemo(() => {
-    const map: Record<string, string> = {};
-    teachers.forEach((t) => {
-      map[t.id] = t.name || "—";
-    });
-    return map;
-  }, [teachers]);
-
   const getTeacherNames = (subject: Subject, forClassId: string): string => {
-    const reportSubjectIds = subject.reportSubjectIds || [subject.id];
-    const marksForSubject = marks.filter((m) =>
-      reportSubjectIds.includes(m.subjectId) && m.classId === forClassId
-    );
-    const recordedBy = marksForSubject.find((m) => m.recordedBy)?.recordedBy;
-    if (recordedBy) {
-      const t = teachers.find((tt) => tt.name === recordedBy || tt.id === recordedBy);
-      if (t) return t.name;
-      return recordedBy;
-    }
-
-    const classAssignment = subject.classTeacherAssignments?.find(
-      (assignment) => assignment.classId === forClassId
-    );
-    const assignedTeacherIds = subject.classTeacherAssignments?.length
-      ? classAssignment?.teacherIds || []
-      : subject.teacherIds || [];
-    if (assignedTeacherIds.length > 0) {
-      const names = assignedTeacherIds
-        .map((id) => teachersMap[id])
-        .filter((name) => name !== "—");
-      return names.length > 0 ? names.join(", ") : "—";
-    }
-
-    return "—";
+    return getClassSubjectTeacherNames(subject, forClassId, teachers);
   };
 
   const allowedClasses = useMemo(() => {

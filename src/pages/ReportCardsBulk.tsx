@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import axios from "axios";
 import { exportElementsToPdf } from "@/lib/pdf-export";
 import { getStoredSchoolSection } from "@/lib/schoolSystem";
-import { getClassReportSubjects } from "@/lib/report-card-subjects";
+import { getClassReportSubjects, getClassSubjectTeacherNames } from "@/lib/report-card-subjects";
 
 const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back.onrender.com/api";
 
@@ -69,10 +69,10 @@ export function ReportCardsBulk() {
     try {
       setLoading(true);
       const activeSection = getStoredSchoolSection();
-      const [subjectsRes, classesRes, teachersRes] = await Promise.all([
+      const [subjectsRes, classesRes, usersRes] = await Promise.all([
         axios.get(`${API_BASE}/subjects`, { params: { section: activeSection } }),
         axios.get(`${API_BASE}/classes`, { params: { section: activeSection } }),
-        axios.get(`${API_BASE}/teachers`).catch(() => null), // optional endpoint, fail gracefully
+        axios.get(`${API_BASE}/users`, { params: { section: activeSection } }).catch(() => null),
       ]);
       if (subjectsRes.data.success) {
         const mapped = subjectsRes.data.data.map((s: any) => ({
@@ -86,8 +86,10 @@ export function ReportCardsBulk() {
         const mapped = classesRes.data.data.map((c: any) => ({ ...c, id: String(c._id || c.id), className: c.className || c.name }));
         setClasses(mapped);
       }
-      if (teachersRes && teachersRes.data && teachersRes.data.success) {
-        const mapped = teachersRes.data.data.map((t: any) => ({ ...t, id: t._id || t.id }));
+      if (usersRes?.data?.success) {
+        const mapped = usersRes.data.data
+          .filter((user: any) => user.role === "teacher")
+          .map((teacher: any) => ({ ...teacher, id: String(teacher._id || teacher.id) }));
         setTeachers(mapped);
       }
     } catch (error: any) {
@@ -178,21 +180,8 @@ export function ReportCardsBulk() {
     return () => { cancelled = true; };
   }, [classId, cls?.acedemicYear, cls?.academicYear, termId]);
 
-  // Map teacherId -> teacher name for quick lookup
-  const teachersMap = useMemo(() => {
-    const map: Record<string, string> = {};
-    teachers.forEach((t) => {
-      map[t.id] = t.fullName || t.name || t.teacherName || "—";
-    });
-    return map;
-  }, [teachers]);
-
-  const getTeacherName = (subject: any): string => {
-    if (subject.teacherId && teachersMap[subject.teacherId]) return teachersMap[subject.teacherId];
-    if (subject.teacherName) return subject.teacherName;
-    if (subject.teacher?.fullName) return subject.teacher.fullName;
-    return "—";
-  };
+  const getTeacherName = (subject: any, forClassId: string): string =>
+    getClassSubjectTeacherNames(subject, forClassId, teachers);
 
   const classStudents = useMemo(() => {
     return students
@@ -246,7 +235,7 @@ export function ReportCardsBulk() {
           name: subject.name,
           code: subject.code,
           coefficient: subject.coefficient,
-          teacherName: getTeacherName(subject),
+          teacherName: getTeacherName(subject, classId),
           scores,
           sequenceScores,
           average: avg,
@@ -272,7 +261,7 @@ export function ReportCardsBulk() {
         totalCoeff,
       };
     });
-  }, [classStudents, classSubjects, marks, sequences, teachersMap]);
+  }, [classStudents, classSubjects, marks, sequences, teachers, classId]);
 
   // Calculate ranks
   const rankedReports = useMemo(() => {

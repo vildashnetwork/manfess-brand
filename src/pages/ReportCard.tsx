@@ -299,7 +299,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Printer, ArrowLeft, GraduationCap, Download, Calendar } from "lucide-react";
 import { toast } from "sonner";
 import { getStoredSchoolSection } from "@/lib/schoolSystem";
-import { getClassReportSubjects } from "@/lib/report-card-subjects";
+import { getClassReportSubjects, getClassSubjectTeacherNames } from "@/lib/report-card-subjects";
 import axios from "axios";
 import jsPDF from "jspdf";
 import "jspdf-autotable";
@@ -356,6 +356,7 @@ export function ReportCard() {
   const [subjects, setSubjects] = useState<any[]>([]);
   const [classes, setClasses] = useState<any[]>([]);
   const [marks, setMarks] = useState<any[]>([]);
+  const [teachers, setTeachers] = useState<any[]>([]);
   const [attendanceSummary, setAttendanceSummary] = useState<any>(null);
   const [selectedTerm, setSelectedTerm] = useState<string>(termId);
 
@@ -364,10 +365,11 @@ export function ReportCard() {
     try {
       setLoading(true);
       const activeSection = getStoredSchoolSection();
-      const [studentRes, subjectsRes, classesRes] = await Promise.all([
+      const [studentRes, subjectsRes, classesRes, usersRes] = await Promise.all([
         axios.get(`${API_BASE}/students/${studentId}`),
         axios.get(`${API_BASE}/subjects`, { params: { section: activeSection } }),
         axios.get(`${API_BASE}/classes`, { params: { section: activeSection } }),
+        axios.get(`${API_BASE}/users`, { params: { section: activeSection } }).catch(() => null),
       ]);
 
       const sourceStudent = studentRes.data.success ? studentRes.data.data : null;
@@ -390,6 +392,14 @@ export function ReportCard() {
           acedemicYear: c.acedemicYear || c.academicYear || "",
         }));
         setClasses(mappedClasses);
+      }
+      if (usersRes?.data?.success) {
+        setTeachers(usersRes.data.data
+          .filter((user: any) => user.role === "teacher")
+          .map((user: any) => ({
+            ...user,
+            id: String(user._id || user.id),
+          })));
       }
 
       const studentClassId = String(mappedStudent.classId || "");
@@ -502,11 +512,7 @@ export function ReportCard() {
       const min = classMarks.length ? Math.min(...classMarks.map((m) => m.score)) : 0;
       const { grade, remark } = gradeFor(subjAvg);
 
-      // Get teacher name from recordedBy or assigned teacher
-      const recordedBy = marks
-        .filter((m) => reportSubjectIds.includes(m.subjectId) && m.recordedBy)
-        .sort((a, b) => (b.recordedAt || "").localeCompare(a.recordedAt || ""));
-      const teacher = recordedBy[0]?.recordedBy || "—";
+      const teacher = getClassSubjectTeacherNames(sub, cls.id, teachers);
 
       return {
         sub,
@@ -558,7 +564,7 @@ export function ReportCard() {
       classGeneralAvg,
       term,
     };
-  }, [students, subjects, classes, marks, studentId, selectedTerm]);
+  }, [students, subjects, classes, marks, studentId, selectedTerm, teachers]);
 
   const downloadPdf = async () => {
     if (!data) return;
