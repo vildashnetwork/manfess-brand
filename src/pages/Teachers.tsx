@@ -8,7 +8,7 @@
 
 
 import { useState, useEffect, useMemo } from "react";
-import { Mail, Phone, BookOpen, Plus, Pencil, Trash2, Search, X } from "lucide-react";
+import { Mail, Phone, BookOpen, Plus, Pencil, Trash2, Search, X, Download } from "lucide-react";
 import { CompactPageLoader } from "@/components/CompactPageLoader";
 import { getStoredSchoolSection } from "@/lib/schoolSystem";
 import { toast } from "sonner";
@@ -256,6 +256,43 @@ export function TeachersPage() {
     }
   };
 
+  const downloadTeacherPeriodsCsv = () => {
+    const teacherRows = teachers.filter((teacher) => teacher.role?.trim().toLowerCase() === "teacher");
+    const headers = [
+      "S/N",
+      "Teacher Name",
+      "O'Level 3 & 4 Periods",
+      "A'Level & Olevel 5 Periods",
+      "Total Amount",
+    ];
+    const escapeCsv = (value: string | number) => {
+      const text = String(value).replace(/\r?\n/g, " ");
+      const safeText = /^[\t ]*[=+\-@]/.test(text) ? `'${text}` : text;
+      return `"${safeText.replace(/"/g, '""')}"`;
+    };
+    const rows = teacherRows.map((teacher, index) => [
+      index + 1,
+      teacher.fullName,
+      "",
+      "",
+      "",
+      "",
+    ]);
+    const csv = [headers, ...rows]
+      .map((row) => row.map(escapeCsv).join(","))
+      .join("\r\n");
+    const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `teacher-periods-and-amounts-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    toast.success(`Downloaded CSV for ${teacherRows.length} teachers`);
+  };
+
   if (loading) {
     return <CompactPageLoader label="Loading teachers..." />;
   }
@@ -267,14 +304,23 @@ export function TeachersPage() {
           <h1 className="font-display text-3xl font-extrabold tracking-tight">Teachers</h1>
           <p className="text-sm text-black/60 mt-1">{teachers.length} active faculty members</p>
         </div>
-        {canEdit && (
+        <div className="flex flex-wrap gap-2">
           <button
-            onClick={() => setShowNew(true)}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-brand text-white text-sm font-semibold hover:bg-brand/90"
+            type="button"
+            onClick={downloadTeacherPeriodsCsv}
+            className="flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2.5 text-sm font-semibold hover:bg-stone-50"
           >
-            <Plus className="size-4" /> Add Teacher
+            <Download className="size-4" /> Download periods CSV
           </button>
-        )}
+          {canEdit && (
+            <button
+              onClick={() => setShowNew(true)}
+              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-brand text-white text-sm font-semibold hover:bg-brand/90"
+            >
+              <Plus className="size-4" /> Add Teacher
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="relative max-w-md">

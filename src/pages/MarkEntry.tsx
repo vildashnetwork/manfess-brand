@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Save, Wand2, Copy, Sparkles, Pencil, Loader2, CheckCircle, AlertCircle, CloudOff, Search, X } from "lucide-react";
+import { Save, Wand2, Copy, Sparkles, Pencil, Loader2, CheckCircle, AlertCircle, CloudOff, Search, X, Download } from "lucide-react";
 import { CompactPageLoader } from "@/components/CompactPageLoader";
 import { toast } from "sonner";
 import axios from "axios";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 import { currentUser } from "@/lib/auth";
 
 const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back.onrender.com/api";
@@ -101,6 +103,7 @@ export function MarkEntry() {
   const [classDataLoading, setClassDataLoading] = useState(false);
   const [loadedClassId, setLoadedClassId] = useState("");
   const [saving, setSaving] = useState(false);
+  const [generatingMarksheet, setGeneratingMarksheet] = useState(false);
   const [teacher, setTeacher] = useState<Teacher | null>(null);
   const [autoSaveStatus, setAutoSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [lastSaved, setLastSaved] = useState<string | null>(null);
@@ -659,6 +662,130 @@ export function MarkEntry() {
     toast.success("Filled draft marks");
   };
 
+  const downloadMarksheet = () => {
+    if (!classId || !subjectId || classDataLoading || !loadedClassId) {
+      toast.error("Wait for the selected class marks to finish loading.");
+      return;
+    }
+
+    const selectedClass = classes.find((schoolClass) => schoolClass.id === classId);
+    const selectedSubject = allowedSubjects.find((item) => item.id === subjectId);
+    if (!selectedClass || !selectedSubject) {
+      toast.error("Select a valid class and subject before downloading.");
+      return;
+    }
+
+    setGeneratingMarksheet(true);
+    try {
+      const teacherName = teacher?.name || user?.name || "—";
+      const termName = termSequence === 1
+        ? "First Term"
+        : termSequence === 3
+          ? "Second Term"
+          : "Third Term";
+      const sequenceLabels = [formatSequence(termSequence), formatSequence(termSequence + 1)];
+      const allClassStudents = students
+        .filter((student) => student.classId === classId)
+        .sort((a, b) => a.fullName.localeCompare(b.fullName));
+      const rows = allClassStudents.map((student, index) => {
+        const firstMark = scores[student.id] ?? "";
+        const secondMark = secondSequenceScores[student.id] ?? "";
+        const enteredMarks = [firstMark, secondMark]
+          .filter((score) => score.trim() !== "")
+          .map(Number);
+        const average = enteredMarks.length
+          ? (enteredMarks.reduce((sum, score) => sum + score, 0) / enteredMarks.length).toFixed(2)
+          : "—";
+        return [
+          String(index + 1),
+          student.fullName,
+          firstMark || "—",
+          secondMark || "—",
+          average,
+        ];
+      });
+
+      const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const margin = 14;
+      doc.setFillColor(21, 128, 61);
+      doc.rect(0, 0, pageWidth, 34, "F");
+      doc.setTextColor(255, 255, 255);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(17);
+      doc.text("MANFESS", margin, 13);
+      doc.setFontSize(9);
+      doc.setFont("helvetica", "normal");
+      doc.text("MANDUM FAVOURED EVENING SECONDARY SCHOOL", margin, 19);
+      doc.setFontSize(8);
+      doc.text("TEACHER MARKSHEET", margin, 26);
+      doc.text(termName.toUpperCase(), pageWidth - margin, 26, { align: "right" });
+
+      doc.setTextColor(35, 55, 43);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(11);
+      doc.text(`${selectedClass.className}${selectedClass.department ? ` · ${selectedClass.department}` : ""}`, margin, 44);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9);
+      doc.text(`Subject: ${selectedSubject.name}  |  Coefficient: ${selectedSubject.coefficient}`, margin, 51);
+      doc.text(`Teacher: ${teacherName}`, margin, 57);
+      const teacherDetails = [
+        teacher?.qualification ? `Qualification: ${teacher.qualification}` : "",
+        teacher?.phone ? `Contact: ${teacher.phone}` : "",
+      ].filter(Boolean).join("  |  ");
+      if (teacherDetails) doc.text(teacherDetails, margin, 63);
+      doc.text(`Academic year: ${selectedClass.acedemicYear || teacher?.acedemicYear || "—"}`, margin, teacherDetails ? 69 : 63);
+      doc.text(`Generated: ${new Date().toLocaleString()}`, pageWidth - margin, teacherDetails ? 69 : 63, { align: "right" });
+
+      autoTable(doc, {
+        startY: teacherDetails ? 76 : 70,
+        head: [["S/N", "Student Name", sequenceLabels[0], sequenceLabels[1], "Term Average"]],
+        body: rows,
+        theme: "grid",
+        margin: { left: margin, right: margin },
+        headStyles: {
+          fillColor: [21, 128, 61],
+          textColor: [255, 255, 255],
+          fontStyle: "bold",
+          halign: "center",
+        },
+        alternateRowStyles: { fillColor: [242, 249, 244] },
+        styles: {
+          font: "helvetica",
+          fontSize: 9,
+          cellPadding: 3,
+          lineColor: [210, 222, 214],
+          lineWidth: 0.2,
+          textColor: [35, 55, 43],
+        },
+        columnStyles: {
+          0: { cellWidth: 13, halign: "center" },
+          1: { cellWidth: "auto" },
+          2: { cellWidth: 25, halign: "center" },
+          3: { cellWidth: 25, halign: "center" },
+          4: { cellWidth: 27, halign: "center" },
+        },
+        didDrawPage: () => {
+          const pageHeight = doc.internal.pageSize.getHeight();
+          doc.setFontSize(8);
+          doc.setTextColor(110, 125, 115);
+          doc.text("MANFESS · Teacher Marksheet", margin, pageHeight - 8);
+          doc.text(`Page ${doc.getNumberOfPages()}`, pageWidth - margin, pageHeight - 8, { align: "right" });
+        },
+      });
+
+      const safeClass = selectedClass.className.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "");
+      const safeSubject = selectedSubject.name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "");
+      doc.save(`marksheet-${safeClass}-${safeSubject}-${termName.toLowerCase().replace(/\s+/g, "-")}.pdf`);
+      toast.success(`${termName} marksheet downloaded.`);
+    } catch (error) {
+      console.error("Error generating teacher marksheet:", error);
+      toast.error("Could not generate the marksheet PDF.");
+    } finally {
+      setGeneratingMarksheet(false);
+    }
+  };
+
   if (loading) {
     return <CompactPageLoader label="Loading marks and classes..." />;
   }
@@ -756,6 +883,17 @@ export function MarkEntry() {
             >
               {saving ? <Loader2 className="size-3.5 sm:size-4 animate-spin" /> : <Save className="size-3.5 sm:size-4" />}
               {saving ? "Saving..." : "Save"}
+            </button>
+            <button
+              type="button"
+              onClick={downloadMarksheet}
+              disabled={!classId || !subjectId || classDataLoading || !loadedClassId || generatingMarksheet}
+              className="flex flex-1 items-center justify-center gap-1 rounded-xl border border-brand/30 bg-white px-3 py-2 text-xs font-semibold text-brand hover:bg-brand/5 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none sm:gap-2 sm:px-4 sm:py-2.5 sm:text-sm"
+            >
+              {generatingMarksheet
+                ? <Loader2 className="size-3.5 animate-spin sm:size-4" />
+                : <Download className="size-3.5 sm:size-4" />}
+              <span>{generatingMarksheet ? "Preparing..." : "Download PDF"}</span>
             </button>
           </div>
         </div>

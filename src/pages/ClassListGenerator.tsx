@@ -6,7 +6,7 @@ import { toast } from "sonner";
 const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back.onrender.com/api";
 
 /* ─── MANFESS brand ──────────────────────────────────────────────────────── */
-const SCHOOL_NAME = "M NDUM FAVOURED EVENING SECONDARY SCHOOL (MANFESS)";
+const SCHOOL_NAME = "MANDUM FAVOURED EVENING SECONDARY SCHOOL (MANFESS)";
 const SCHOOL_SHORT = "MFS";
 const GREEN = "#15803D";
 const GREEN_DARK = "#14532D";
