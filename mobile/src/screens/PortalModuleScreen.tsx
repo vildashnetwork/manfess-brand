@@ -41,7 +41,10 @@ export function PortalModuleScreen({
   if (page === "cash-flow") {
     if (user.role !== "bursar") {
       return (
-        <PageShell title="Bursar access only" subtitle="This page is available to the bursar account.">
+        <PageShell
+          title="Bursar access only"
+          subtitle="This page is available to the bursar account."
+        >
           <EmptyState label="Sign in with the bursar account to open the school cash book." />
         </PageShell>
       );

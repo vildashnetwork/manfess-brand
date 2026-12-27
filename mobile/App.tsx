@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -12,14 +13,24 @@ import {
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { PortalScreen } from "./src/screens/PortalScreen";
 import { SchoolLogo } from "./src/components/SchoolLogo";
-import { clearApiAuthToken, signIn } from "./src/api";
+import { apiGet, clearApiAuthToken, signIn } from "./src/api";
+import { galleryVideoThumbnail } from "./src/galleryMedia";
 import type { User } from "./src/types";
 
 const USER_KEY = "manfess-mobile-user";
+
+interface LoginGallerySlide {
+  _id: string;
+  title: string;
+  caption?: string;
+  url: string;
+  resourceType: "image" | "video";
+}
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -28,7 +39,19 @@ export default function App() {
   useEffect(() => {
     SecureStore.getItemAsync(USER_KEY)
       .then((stored) => {
-        if (stored) setUser(JSON.parse(stored) as User);
+        if (!stored) return;
+        const savedUser = JSON.parse(stored) as User;
+        setUser(savedUser);
+        void getApiAuthToken()
+          .then(async (token) => {
+            if (token || !savedUser.username) return;
+            const renewedUser = await signIn(savedUser.username);
+            await SecureStore.setItemAsync(USER_KEY, JSON.stringify(renewedUser));
+            setUser(renewedUser);
+          })
+          .catch((error: unknown) => {
+            console.warn("Could not refresh the MANFESS administrator session:", error);
+          });
       })
       .catch((error: unknown) => {
         console.error("Unable to restore MANFESS sign-in:", error);
@@ -37,10 +60,7 @@ export default function App() {
   }, []);
 
   const handleSignOut = useCallback(async () => {
-    await Promise.all([
-      SecureStore.deleteItemAsync(USER_KEY),
-      clearApiAuthToken(),
-    ]);
+    await Promise.all([SecureStore.deleteItemAsync(USER_KEY), clearApiAuthToken()]);
     setUser(null);
   }, []);
 
@@ -72,6 +92,52 @@ function SignInScreen({ onSignedIn }: { onSignedIn: (user: User) => Promise<void
   const [username, setUsername] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [gallerySlides, setGallerySlides] = useState<LoginGallerySlide[]>([]);
+  const [activeSlide, setActiveSlide] = useState(0);
+
+  useEffect(() => {
+    let isMounted = true;
+    apiGet<LoginGallerySlide[]>("/gallery")
+      .then((items) => {
+        if (!isMounted || !Array.isArray(items)) return;
+        setGallerySlides(
+          items
+            .filter(
+              (item) =>
+                item &&
+                typeof item._id === "string" &&
+                typeof item.title === "string" &&
+                item.url?.startsWith("https://res.cloudinary.com/") &&
+                (item.resourceType === "image" || item.resourceType === "video"),
+            )
+            .slice(0, 8),
+        );
+      })
+      .catch((galleryError: unknown) => {
+        console.warn("The MANFESS login gallery is unavailable:", galleryError);
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (gallerySlides.length < 2) return;
+    const timer = setInterval(() => {
+      setActiveSlide((current) => (current + 1) % gallerySlides.length);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [gallerySlides.length]);
+
+  const slide = gallerySlides[activeSlide] ?? gallerySlides[0];
+  const slideUri = slide?.resourceType === "video" ? galleryVideoThumbnail(slide.url) : slide?.url;
+
+  const moveSlide = (direction: -1 | 1) => {
+    if (!gallerySlides.length) return;
+    setActiveSlide(
+      (current) => (current + direction + gallerySlides.length) % gallerySlides.length,
+    );
+  };
 
   const handleSubmit = async () => {
     if (!username.trim()) {
@@ -92,18 +158,63 @@ function SignInScreen({ onSignedIn }: { onSignedIn: (user: User) => Promise<void
   return (
     <KeyboardAvoidingView
       style={styles.fill}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
     >
-      <ScrollView
-        contentContainerStyle={styles.signInPage}
-        keyboardShouldPersistTaps="handled"
-      >
+      <ScrollView contentContainerStyle={styles.signInPage} keyboardShouldPersistTaps="handled">
         <View style={styles.signInHero}>
-          <BrandMark large />
-          <Text style={styles.heroEyebrow}>SCHOOL PORTAL</Text>
-          <Text style={styles.heroTitle}>MANFESS{"\n"}EVENING SCHOOL</Text>
-          <Text style={styles.heroSubtitle}>Your school, in your hands.</Text>
-          <View style={styles.heroAccent} />
+          {slideUri && (
+            <Image
+              key={slide?._id}
+              accessibilityLabel={`MANFESS gallery: ${slide?.title}`}
+              fadeDuration={450}
+              resizeMode="cover"
+              source={{ uri: slideUri }}
+              style={styles.heroSlideImage}
+            />
+          )}
+          <View pointerEvents="none" style={styles.heroImageOverlay} />
+          <View pointerEvents="none" style={styles.heroAccent} />
+          <View style={styles.heroContent}>
+            <BrandMark large />
+            <Text style={styles.heroEyebrow}>SCHOOL PORTAL</Text>
+            <Text style={styles.heroTitle}>MANFESS{"\n"}EVENING SCHOOL</Text>
+            <Text style={styles.heroSubtitle}>Your school, in your hands.</Text>
+            {gallerySlides.length > 0 && (
+              <View style={styles.slideshowFooter}>
+                <View style={styles.slideshowCaption}>
+                  <MaterialCommunityIcons
+                    name={slide?.resourceType === "video" ? "movie-open-outline" : "image-outline"}
+                    size={14}
+                    color="#F7D98B"
+                  />
+                  <Text numberOfLines={1} style={styles.slideshowCaptionText}>
+                    {slide?.title}
+                  </Text>
+                </View>
+                {gallerySlides.length > 1 && (
+                  <View style={styles.slideshowControls}>
+                    <Pressable
+                      accessibilityLabel="Previous gallery photo"
+                      onPress={() => moveSlide(-1)}
+                      style={styles.slideshowArrow}
+                    >
+                      <MaterialCommunityIcons name="chevron-left" size={18} color="#FFFFFF" />
+                    </Pressable>
+                    <Text style={styles.slideshowCount}>
+                      {activeSlide + 1} / {gallerySlides.length}
+                    </Text>
+                    <Pressable
+                      accessibilityLabel="Next gallery photo"
+                      onPress={() => moveSlide(1)}
+                      style={styles.slideshowArrow}
+                    >
+                      <MaterialCommunityIcons name="chevron-right" size={18} color="#FFFFFF" />
+                    </Pressable>
+                  </View>
+                )}
+              </View>
+            )}
+          </View>
         </View>
         <View style={styles.signInCard}>
           <Text style={styles.signInTitle}>Welcome back</Text>
@@ -125,7 +236,11 @@ function SignInScreen({ onSignedIn }: { onSignedIn: (user: User) => Promise<void
             value={username}
           />
           <Text style={styles.helper}>Use the username registered with your school.</Text>
-          {!!error && <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>}
+          {!!error && (
+            <Text accessibilityRole="alert" style={styles.errorText}>
+              {error}
+            </Text>
+          )}
           <Pressable
             accessibilityRole="button"
             disabled={loading}
@@ -181,10 +296,13 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.ink,
     borderRadius: 26,
     padding: 26,
-    minHeight: 245,
+    minHeight: 315,
     overflow: "hidden",
     justifyContent: "center",
   },
+  heroSlideImage: { ...StyleSheet.absoluteFill, opacity: 0.52 },
+  heroImageOverlay: { ...StyleSheet.absoluteFill, backgroundColor: "#071019A8" },
+  heroContent: { zIndex: 1 },
   brandMarkLarge: { marginBottom: 20 },
   heroEyebrow: { color: "#FFFFFF80", fontSize: 10, fontWeight: "800", letterSpacing: 2 },
   heroTitle: {
@@ -205,6 +323,32 @@ const styles = StyleSheet.create({
     borderColor: "#0F7A3533",
     right: -70,
     top: -65,
+    zIndex: 0,
+  },
+  slideshowFooter: {
+    marginTop: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  slideshowCaption: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 7 },
+  slideshowCaptionText: { flex: 1, color: "#FFFFFFDE", fontSize: 10, fontWeight: "700" },
+  slideshowControls: { flexDirection: "row", alignItems: "center", gap: 5 },
+  slideshowArrow: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#FFFFFF26",
+  },
+  slideshowCount: {
+    color: "#FFFFFFA8",
+    fontSize: 9,
+    fontWeight: "800",
+    minWidth: 34,
+    textAlign: "center",
   },
   signInCard: {
     backgroundColor: COLORS.white,
@@ -247,5 +391,11 @@ const styles = StyleSheet.create({
     marginTop: 22,
     textAlign: "center",
   },
-  copyright: { color: "#96978F", fontSize: 10, fontWeight: "600", textAlign: "center", marginTop: 20 },
+  copyright: {
+    color: "#96978F",
+    fontSize: 10,
+    fontWeight: "600",
+    textAlign: "center",
+    marginTop: 20,
+  },
 });

@@ -9,9 +9,11 @@ also available.
 
 The MANFESS Gallery is available to every signed-in role. Administrators can
 publish, edit, and remove photo and video posts; uploads use the same Cloudinary
-cloud and unsigned preset as the web app. The backend must have `JWT_SECRET`
-configured for gallery editing. See `../../manfess-back/GALLERY_SETUP.md` for
-the server and Cloudinary setup requirements.
+cloud and unsigned preset as the web app. Admins can select up to 20 media
+items in one upload; each becomes its own gallery moment. The sign-in screen
+rotates through gallery photos and video covers. Set `JWT_SECRET` on the
+backend for gallery access tokens, or the backend uses its private MongoDB
+connection string. See `../../manfess-back/GALLERY_SETUP.md` for details.
 
 Report Cards includes First, Second, Third, and Annual term filters. Preview an
 individual report or a class bundle before printing or saving it as PDF.

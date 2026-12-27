@@ -53,14 +53,14 @@ interface EditorValues {
   title: string;
   caption: string;
   category: GalleryCategory;
-  asset: ImagePicker.ImagePickerAsset | null;
+  assets: ImagePicker.ImagePickerAsset[];
 }
 
 const initialEditor = (): EditorValues => ({
   title: "",
   caption: "",
   category: "Campus life",
-  asset: null,
+  assets: [],
 });
 
 function formatDate(value: string) {
@@ -101,6 +101,7 @@ export function GalleryScreen({ user }: { user: User }) {
   const [editor, setEditor] = useState<EditorValues>(initialEditor);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadPosition, setUploadPosition] = useState(0);
   const [hasGalleryToken, setHasGalleryToken] = useState(false);
 
   const isAdmin = user.role === "admin" || user.role === "super_admin";
@@ -164,7 +165,7 @@ export function GalleryScreen({ user }: { user: User }) {
       title: post.title,
       caption: post.caption,
       category: post.category,
-      asset: null,
+      assets: [],
     });
     setEditorVisible(true);
   };
@@ -173,20 +174,25 @@ export function GalleryScreen({ user }: { user: User }) {
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images", "videos"],
+        allowsMultipleSelection: !editingPost,
+        selectionLimit: 20,
         allowsEditing: false,
         quality: 0.85,
       });
       if (result.canceled) return;
-      const asset = result.assets[0];
-      if (!asset) throw new Error("No photo or video was selected.");
-      const isVideo = asset.type === "video" || asset.mimeType?.startsWith("video/");
-      const sizeLimit = isVideo ? 100 * 1024 * 1024 : 20 * 1024 * 1024;
-      if (asset.fileSize != null && asset.fileSize > sizeLimit) {
-        throw new Error(
-          isVideo ? "Choose a video smaller than 100 MB." : "Choose a photo smaller than 20 MB.",
-        );
+      if (!result.assets.length) throw new Error("No photo or video was selected.");
+      for (const asset of result.assets) {
+        const isVideo = asset.type === "video" || asset.mimeType?.startsWith("video/");
+        const sizeLimit = isVideo ? 100 * 1024 * 1024 : 20 * 1024 * 1024;
+        if (asset.fileSize != null && asset.fileSize > sizeLimit) {
+          throw new Error(
+            isVideo
+              ? "Each video must be smaller than 100 MB."
+              : "Each photo must be smaller than 20 MB.",
+          );
+        }
       }
-      setEditor((current) => ({ ...current, asset }));
+      setEditor((current) => ({ ...current, assets: result.assets }));
     } catch (pickerError) {
       Alert.alert(
         "Could not choose media",
@@ -200,51 +206,89 @@ export function GalleryScreen({ user }: { user: User }) {
       Alert.alert("Add a title", "Give this school moment a short title.");
       return;
     }
-    if (!editingPost && !editor.asset) {
+    if (!editingPost && !editor.assets.length) {
       Alert.alert("Choose a photo or video", "Add media before publishing your gallery post.");
       return;
     }
-    if (!hasGalleryToken) {
+    const currentToken = await getApiAuthToken().catch((tokenError: unknown) => {
+      console.error("Unable to read the gallery administrator session:", tokenError);
+      return null;
+    });
+    if (!currentToken) {
       Alert.alert(
         "Administrator session needed",
-        "Sign out and back in to refresh your MANFESS session. If this continues, ask the server administrator to configure gallery access.",
+        "Sign out and back in to refresh your administrator session. If posting is still unavailable, ask the server administrator to deploy the latest gallery update.",
       );
       return;
     }
+    setHasGalleryToken(true);
 
     setSaving(true);
+    let createdPosts: GalleryPost[] = [];
     try {
-      let uploadedMedia;
-      if (editor.asset) {
-        setUploading(true);
-        uploadedMedia = await uploadGalleryMedia(editor.asset);
-      }
-      const postData = {
-        title: editor.title.trim(),
-        caption: editor.caption.trim(),
-        category: editor.category,
-        ...(uploadedMedia ?? {}),
-      };
       if (editingPost) {
+        const asset = editor.assets[0];
+        let uploadedMedia;
+        if (asset) {
+          setUploading(true);
+          uploadedMedia = await uploadGalleryMedia(asset);
+        }
+        const postData = {
+          title: editor.title.trim(),
+          caption: editor.caption.trim(),
+          category: editor.category,
+          ...(uploadedMedia ?? {}),
+        };
         const updated = await apiPut<GalleryPost>(`/gallery/${editingPost._id}`, postData);
         setPosts((current) => current.map((post) => (post._id === updated._id ? updated : post)));
         Alert.alert("Updated", "The MANFESS gallery post has been updated.");
       } else {
-        const created = await apiPost<GalleryPost>("/gallery", postData);
-        setPosts((current) => [created, ...current]);
-        Alert.alert("Shared", "Your moment is now in the MANFESS gallery.");
+        const total = editor.assets.length;
+        for (let index = 0; index < total; index += 1) {
+          const asset = editor.assets[index];
+          setUploadPosition(index + 1);
+          setUploading(true);
+          const uploadedMedia = await uploadGalleryMedia(asset);
+          const suffix = ` · ${index + 1}`;
+          const title =
+            total > 1
+              ? `${editor.title.trim().slice(0, 100 - suffix.length)}${suffix}`
+              : editor.title.trim();
+          const created = await apiPost<GalleryPost>("/gallery", {
+            title,
+            caption: editor.caption.trim(),
+            category: editor.category,
+            ...uploadedMedia,
+          });
+          createdPosts = [...createdPosts, created];
+        }
+        setPosts((current) => [...createdPosts, ...current]);
+        Alert.alert(
+          "Shared",
+          createdPosts.length > 1
+            ? `${createdPosts.length} moments are now in the MANFESS gallery.`
+            : "Your moment is now in the MANFESS gallery.",
+        );
       }
       setEditorVisible(false);
       setEditingPost(null);
       setEditor(initialEditor());
     } catch (saveError) {
-      Alert.alert(
-        "Could not save gallery post",
-        saveError instanceof Error ? saveError.message : "Please try again.",
-      );
+      const message = saveError instanceof Error ? saveError.message : "Please try again.";
+      if (createdPosts.length) {
+        setPosts((current) => [...createdPosts, ...current]);
+        setEditor((current) => ({ ...current, assets: current.assets.slice(createdPosts.length) }));
+        Alert.alert(
+          "Some moments were shared",
+          `${createdPosts.length} of ${editor.assets.length} posts were saved before this error: ${message}`,
+        );
+      } else {
+        Alert.alert("Could not save gallery post", message);
+      }
     } finally {
       setSaving(false);
       setUploading(false);
+      setUploadPosition(0);
     }
   };
 
@@ -552,7 +596,7 @@ export function GalleryScreen({ user }: { user: User }) {
         visible={editorVisible}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
           style={styles.editorRoot}
         >
           <Pressable
@@ -642,13 +686,18 @@ export function GalleryScreen({ user }: { user: User }) {
               </ScrollView>
 
               <Pressable onPress={() => void chooseMedia()} style={styles.mediaPicker}>
-                {editor.asset?.type === "image" ? (
-                  <Image source={{ uri: editor.asset.uri }} style={styles.selectedMediaPreview} />
+                {editor.assets[0]?.type === "image" ? (
+                  <Image
+                    source={{ uri: editor.assets[0].uri }}
+                    style={styles.selectedMediaPreview}
+                  />
                 ) : null}
                 <View style={styles.mediaPickerIcon}>
                   <MaterialCommunityIcons
                     name={
-                      editor.asset?.type === "video" ? "movie-edit-outline" : "cloud-upload-outline"
+                      editor.assets[0]?.type === "video"
+                        ? "movie-edit-outline"
+                        : "cloud-upload-outline"
                     }
                     size={23}
                     color={COLORS.green}
@@ -656,14 +705,18 @@ export function GalleryScreen({ user }: { user: User }) {
                 </View>
                 <View style={styles.mediaPickerCopy}>
                   <Text numberOfLines={1} style={styles.mediaPickerTitle}>
-                    {editor.asset?.fileName ||
-                      (editingPost
-                        ? "Replace photo or video (optional)"
-                        : "Choose a photo or video")}
+                    {editor.assets.length > 1
+                      ? `${editor.assets.length} photos and videos selected`
+                      : editor.assets[0]?.fileName ||
+                        (editingPost
+                          ? "Replace photo or video (optional)"
+                          : "Choose a photo or video")}
                   </Text>
                   <Text style={styles.mediaPickerHint}>
-                    {editor.asset
-                      ? `${editor.asset.type === "video" ? "VIDEO" : "PHOTO"}${editor.asset.fileSize ? ` · ${(editor.asset.fileSize / (1024 * 1024)).toFixed(1)} MB` : ""}`
+                    {editor.assets.length
+                      ? editor.assets.length > 1
+                        ? "Each item will appear as its own gallery moment."
+                        : `${editor.assets[0].type === "video" ? "VIDEO" : "PHOTO"}${editor.assets[0].fileSize ? ` · ${(editor.assets[0].fileSize / (1024 * 1024)).toFixed(1)} MB` : ""}`
                       : editingPost
                         ? "Leave empty to keep the current media."
                         : "Photos up to 20 MB · videos up to 100 MB"}
@@ -675,7 +728,9 @@ export function GalleryScreen({ user }: { user: User }) {
                 <View style={styles.uploadingNotice}>
                   <ActivityIndicator color={COLORS.green} size="small" />
                   <Text style={styles.uploadingText}>
-                    Uploading securely to the MANFESS gallery…
+                    {editor.assets.length > 1 && !editingPost
+                      ? `Uploading item ${uploadPosition} of ${editor.assets.length}…`
+                      : "Uploading securely to the MANFESS gallery…"}
                   </Text>
                 </View>
               )}
@@ -858,7 +913,7 @@ const styles = StyleSheet.create({
     padding: 22,
   },
   heroImage: { opacity: 0.32 },
-  heroShade: { ...StyleSheet.absoluteFillObject, backgroundColor: "#071019A8" },
+  heroShade: { ...StyleSheet.absoluteFill, backgroundColor: "#071019A8" },
   heroGlow: {
     position: "absolute",
     width: 210,
@@ -1002,8 +1057,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
-  cardImage: { ...StyleSheet.absoluteFillObject, width: undefined, height: undefined },
-  cardImageShade: { ...StyleSheet.absoluteFillObject, backgroundColor: "#00000012" },
+  cardImage: { ...StyleSheet.absoluteFill, width: undefined, height: undefined },
+  cardImageShade: { ...StyleSheet.absoluteFill, backgroundColor: "#00000012" },
   playButton: {
     width: 44,
     height: 44,
@@ -1133,7 +1188,7 @@ const styles = StyleSheet.create({
   viewerDelete: { backgroundColor: "#7E252A66" },
   viewerActionText: { color: COLORS.white, fontSize: 10, fontWeight: "800" },
   editorRoot: { flex: 1, justifyContent: "flex-end" },
-  editorScrim: { ...StyleSheet.absoluteFillObject, backgroundColor: "#00000099" },
+  editorScrim: { ...StyleSheet.absoluteFill, backgroundColor: "#00000099" },
   editorSheet: {
     maxHeight: "94%",
     paddingHorizontal: 17,
