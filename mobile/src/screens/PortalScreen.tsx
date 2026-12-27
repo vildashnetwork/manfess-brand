@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   Modal,
   Pressable,
   ScrollView,
@@ -47,6 +48,24 @@ interface NavigationItem {
 const EVERYONE: Role[] = ["super_admin", "admin", "teacher", "bursar", "parent"];
 const STAFF_ROLES: Role[] = ["super_admin", "admin", "teacher", "bursar"];
 const GOOGLE_RETURN_URL = ExpoLinking.createURL("google-email-linked");
+const ACCESS_STATUS_POLL_MS = 30_000;
+
+type AppAccessStatus = {
+  blocked: boolean;
+  dueAt: string;
+  blockedReason: "manual" | "payment_due" | null;
+};
+
+function isAppAccessStatus(value: unknown): value is AppAccessStatus {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const status = value as Record<string, unknown>;
+  return typeof status.blocked === "boolean" && typeof status.dueAt === "string";
+}
+
+function formatAccessDueDate(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString();
+}
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -162,8 +181,39 @@ export function PortalScreen({
   const [profileError, setProfileError] = useState("");
   const [linkError, setLinkError] = useState("");
   const [linkingGoogle, setLinkingGoogle] = useState(false);
+  const [appAccessStatus, setAppAccessStatus] = useState<AppAccessStatus | null>(null);
+  const [appAccessState, setAppAccessState] = useState<"loading" | "ready" | "error">("loading");
+  const [appAccessError, setAppAccessError] = useState("");
+  const isAdmin = user.role === "admin" || user.role === "super_admin";
   const requiresGoogleEmail = STAFF_ROLES.includes(user.role) && !user.email?.trim();
   const googleLinkModalVisible = requiresGoogleEmail;
+
+  const refreshAppAccessStatus = useCallback(async () => {
+    try {
+      const status = await apiGet<unknown>("/access-status");
+      if (!isAppAccessStatus(status)) {
+        throw new Error("The server returned an invalid app access status.");
+      }
+      setAppAccessStatus(status);
+      setAppAccessError("");
+      setAppAccessState("ready");
+    } catch (error) {
+      setAppAccessError(error instanceof Error ? error.message : "Could not check MANFESS server access.");
+      setAppAccessState((current) => current === "ready" ? "ready" : "error");
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAppAccessStatus();
+    const timer = setInterval(() => void refreshAppAccessStatus(), ACCESS_STATUS_POLL_MS);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") void refreshAppAccessStatus();
+    });
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, [refreshAppAccessStatus]);
 
   const refreshProfile = useCallback(async () => {
     setProfileStatus("loading");
@@ -194,8 +244,13 @@ export function PortalScreen({
   }, [onUserUpdated, user.username]);
 
   useEffect(() => {
-    if (STAFF_ROLES.includes(user.role)) void refreshProfile();
-  }, [refreshProfile, user.role]);
+    if (
+      STAFF_ROLES.includes(user.role) &&
+      (isAdmin || (appAccessState === "ready" && !appAccessStatus?.blocked))
+    ) {
+      void refreshProfile();
+    }
+  }, [appAccessState, appAccessStatus?.blocked, isAdmin, refreshProfile, user.role]);
 
   const linkGoogleAccount = useCallback(async () => {
     setLinkingGoogle(true);
@@ -245,6 +300,41 @@ export function PortalScreen({
       setSigningOut(false);
     }
   };
+
+  if (!isAdmin && appAccessState === "loading") {
+    return <AccessGateLoading signingOut={signingOut} onSignOut={signOut} />;
+  }
+
+  if (!isAdmin && appAccessState === "error") {
+    return (
+      <AccessGateMessage
+        title="Can’t check MANFESS access"
+        message={appAccessError || "The server payment status could not be checked. Try again or contact your administrator."}
+        icon="cloud-alert"
+        actionLabel="Try again"
+        onAction={() => void refreshAppAccessStatus()}
+        signingOut={signingOut}
+        onSignOut={() => void signOut()}
+      />
+    );
+  }
+
+  if (!isAdmin && appAccessStatus?.blocked) {
+    const message = appAccessStatus.blockedReason === "payment_due"
+      ? "The $10 MANFESS server payment has not yet been confirmed. Please contact your administrator to confirm payment and restore app access."
+      : "MANFESS access has been paused. Please contact your administrator about the $10 server payment.";
+    return (
+      <AccessGateMessage
+        title="MANFESS is temporarily unavailable"
+        message={message}
+        icon="lock-alert-outline"
+        detail={appAccessStatus.blockedReason === "payment_due" ? `Payment due since ${formatAccessDueDate(appAccessStatus.dueAt)}.` : undefined}
+        actionLabel="Sign out"
+        onAction={() => void signOut()}
+        signingOut={signingOut}
+      />
+    );
+  }
 
   if (!current) {
     return (
@@ -391,6 +481,85 @@ export function PortalScreen({
   );
 }
 
+function AccessGateLoading({
+  signingOut,
+  onSignOut,
+}: {
+  signingOut: boolean;
+  onSignOut: () => void;
+}) {
+  return (
+    <View style={styles.accessGate}>
+      <View style={styles.accessGateCard}>
+        <ActivityIndicator color={COLORS.green} size="large" />
+        <Text style={styles.accessGateTitle}>Checking MANFESS access…</Text>
+        <Pressable
+          accessibilityRole="button"
+          disabled={signingOut}
+          onPress={onSignOut}
+          style={[styles.accessGateSecondaryButton, signingOut && styles.disabledButton]}
+        >
+          <Text style={styles.accessGateSecondaryText}>{signingOut ? "Signing out…" : "Sign out"}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function AccessGateMessage({
+  title,
+  message,
+  icon,
+  detail,
+  actionLabel,
+  onAction,
+  signingOut,
+  onSignOut,
+}: {
+  title: string;
+  message: string;
+  icon: React.ComponentProps<typeof MaterialCommunityIcons>["name"];
+  detail?: string;
+  actionLabel: string;
+  onAction: () => void;
+  signingOut: boolean;
+  onSignOut?: () => void;
+}) {
+  return (
+    <View style={styles.accessGate}>
+      <View style={styles.accessGateCard}>
+        <SchoolLogo size={58} />
+        <View style={styles.accessGateIcon}>
+          <MaterialCommunityIcons name={icon} size={25} color="#B42318" />
+        </View>
+        <Text style={styles.accessGateEyebrow}>MANFESS EVENING SCHOOL</Text>
+        <Text style={styles.accessGateTitle}>{title}</Text>
+        <Text style={styles.accessGateMessage}>{message}</Text>
+        {detail ? <Text style={styles.accessGateDetail}>{detail}</Text> : null}
+        <Pressable
+          accessibilityRole="button"
+          disabled={signingOut}
+          onPress={onAction}
+          style={[styles.accessGateButton, signingOut && styles.disabledButton]}
+        >
+          {signingOut && <ActivityIndicator color={COLORS.white} size="small" />}
+          <Text style={styles.googlePrimaryText}>{signingOut ? "Signing out…" : actionLabel}</Text>
+        </Pressable>
+        {actionLabel !== "Sign out" && onSignOut ? (
+          <Pressable
+            accessibilityRole="button"
+            disabled={signingOut}
+            onPress={onSignOut}
+            style={[styles.accessGateSecondaryButton, signingOut && styles.disabledButton]}
+          >
+            <Text style={styles.accessGateSecondaryText}>Sign out</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
 function googleLinkErrorMessage(reason: string | null) {
   switch (reason) {
     case "google_sign_in_cancelled":
@@ -521,6 +690,59 @@ const COLORS = {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLORS.paper },
+  accessGate: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 22,
+    backgroundColor: COLORS.paper,
+  },
+  accessGateCard: {
+    width: "100%",
+    maxWidth: 450,
+    alignItems: "center",
+    padding: 25,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 24,
+    backgroundColor: COLORS.white,
+  },
+  accessGateIcon: {
+    width: 54,
+    height: 54,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 18,
+    borderRadius: 18,
+    backgroundColor: "#FFF1F0",
+  },
+  accessGateEyebrow: { marginTop: 14, color: COLORS.green, fontSize: 9, fontWeight: "900", letterSpacing: 1.2 },
+  accessGateTitle: { marginTop: 8, color: COLORS.ink, fontSize: 20, lineHeight: 26, fontWeight: "900", textAlign: "center" },
+  accessGateMessage: { marginTop: 10, color: "#555650", fontSize: 13, lineHeight: 20, textAlign: "center" },
+  accessGateDetail: { marginTop: 9, color: "#777872", fontSize: 11, fontWeight: "700", textAlign: "center" },
+  accessGateButton: {
+    width: "100%",
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginTop: 20,
+    borderRadius: 12,
+    backgroundColor: COLORS.ink,
+  },
+  accessGateSecondaryButton: {
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 10,
+    paddingHorizontal: 16,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.white,
+  },
+  accessGateSecondaryText: { color: "#555650", fontSize: 12, fontWeight: "800" },
   topBar: {
     minHeight: 64,
     flexDirection: "row",

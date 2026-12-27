@@ -64,6 +64,7 @@ interface GalleryPost {
   resourceType: "image" | "video";
   uploadedBy?: string;
   createdAt: string;
+  emailNotificationWarning?: string;
 }
 
 interface EditorValues {
@@ -359,7 +360,10 @@ export function GalleryScreen({ user }: { user: User }) {
           created = [...created, post];
         }
         setPosts((current) => [...created, ...current]);
-        setNotice(total > 1 ? `✓ ${total} moments shared` : "✓ Moment shared");
+        const notificationWarning = created.find((post) => post.emailNotificationWarning)?.emailNotificationWarning;
+        setNotice(notificationWarning
+          ? `${total > 1 ? `✓ ${total} moments shared.` : "✓ Moment shared."} ${notificationWarning}`
+          : total > 1 ? `✓ ${total} moments shared and update emails sent` : "✓ Moment shared and update emails sent");
       }
       setEditorVisible(false);
       setEditingPost(null);
@@ -386,7 +390,7 @@ export function GalleryScreen({ user }: { user: User }) {
     try {
       await apiDelete(`/gallery/${post._id}`);
       setPosts((current) => current.filter((item) => item._id !== post._id));
-      setSelectedId(neighbour?._id ?? "");
+      setSelectedId((current) => current === post._id ? neighbour?._id ?? "" : current);
       setNotice("✓ Post removed");
     } catch (deleteError) {
       const message = `Could not remove post. ${errorText(deleteError)}`;
@@ -493,7 +497,15 @@ export function GalleryScreen({ user }: { user: User }) {
           contentContainerStyle={styles.listContent}
           ListHeaderComponent={header}
           renderItem={({ item }) => (
-            <MediaCard post={item} width={cardWidth} large={layout === "large"} onOpen={() => setSelectedId(item._id)} />
+            <MediaCard
+              post={item}
+              width={cardWidth}
+              large={layout === "large"}
+              canManage={isAdmin}
+              onOpen={() => setSelectedId(item._id)}
+              onEdit={() => openEditor(item)}
+              onDelete={() => confirmRemove(item)}
+            />
           )}
           ListEmptyComponent={
             <View style={styles.empty}>
@@ -628,7 +640,15 @@ export function GalleryScreen({ user }: { user: User }) {
   );
 }
 
-function MediaCard({ post, width, large, onOpen }: { post: GalleryPost; width: number; large: boolean; onOpen: () => void }) {
+function MediaCard({ post, width, large, canManage, onOpen, onEdit, onDelete }: {
+  post: GalleryPost;
+  width: number;
+  large: boolean;
+  canManage: boolean;
+  onOpen: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
   const video = post.resourceType === "video";
   const original = video ? galleryVideoThumbnail(post.url) : post.url;
   const [attempt, setAttempt] = useState(0);
@@ -639,30 +659,52 @@ function MediaCard({ post, width, large, onOpen }: { post: GalleryPost; width: n
   useEffect(() => setAttempt(0), [post.url]);
 
   return (
-    <Pressable
-      accessibilityLabel={`View ${video ? "video" : "photo"}: ${post.title}`}
-      accessibilityRole="button"
-      onPress={onOpen}
-      style={({ pressed }) => [styles.card, { width }, pressed && styles.dimmed]}
-    >
-      <View style={[styles.media, { height: large ? width * 0.66 : width }]}>
-        {uri
-          ? <Image source={{ uri }} onError={() => setAttempt((value) => value + 1)} resizeMode="cover" style={styles.fill} />
-          : <MaterialCommunityIcons name={video ? "movie-open-outline" : "image-off-outline"} size={34} color={COLORS.green} />}
-        {video && (
-          <View style={styles.play}>
-            <MaterialCommunityIcons name="play" size={26} color={COLORS.white} />
-          </View>
-        )}
-      </View>
-      <View style={styles.cardCopy}>
-        <Text numberOfLines={large ? 2 : 1} style={styles.cardTitle}>{post.title}</Text>
-        <Text numberOfLines={1} style={styles.hint}>
-          {large ? `${post.category} · ${formatDate(post.createdAt)}` : formatDate(post.createdAt)}
-        </Text>
-        {large && !!post.caption && <Text numberOfLines={3} style={styles.caption}>{post.caption}</Text>}
-      </View>
-    </Pressable>
+    <View style={[styles.card, { width }]}>
+      <Pressable
+        accessibilityLabel={`View ${video ? "video" : "photo"}: ${post.title}`}
+        accessibilityRole="button"
+        onPress={onOpen}
+        style={({ pressed }) => pressed && styles.dimmed}
+      >
+        <View style={[styles.media, { height: large ? width * 0.66 : width }]}>
+          {uri
+            ? <Image source={{ uri }} onError={() => setAttempt((value) => value + 1)} resizeMode="cover" style={styles.fill} />
+            : <MaterialCommunityIcons name={video ? "movie-open-outline" : "image-off-outline"} size={34} color={COLORS.green} />}
+          {video && (
+            <View style={styles.play}>
+              <MaterialCommunityIcons name="play" size={26} color={COLORS.white} />
+            </View>
+          )}
+        </View>
+        <View style={styles.cardCopy}>
+          <Text numberOfLines={large ? 2 : 1} style={styles.cardTitle}>{post.title}</Text>
+          <Text numberOfLines={1} style={styles.hint}>
+            {large ? `${post.category} · ${formatDate(post.createdAt)}` : formatDate(post.createdAt)}
+          </Text>
+          {large && !!post.caption && <Text numberOfLines={3} style={styles.caption}>{post.caption}</Text>}
+        </View>
+      </Pressable>
+      {canManage && (
+        <View pointerEvents="box-none" style={styles.cardAdminActions}>
+          <Pressable
+            accessibilityLabel={`Edit ${video ? "video" : "photo"} ${post.title}`}
+            accessibilityRole="button"
+            onPress={onEdit}
+            style={styles.cardAdminButton}
+          >
+            <MaterialCommunityIcons name="pencil-outline" size={17} color={COLORS.white} />
+          </Pressable>
+          <Pressable
+            accessibilityLabel={`Delete ${video ? "video" : "photo"} ${post.title}`}
+            accessibilityRole="button"
+            onPress={onDelete}
+            style={[styles.cardAdminButton, styles.cardDeleteButton]}
+          >
+            <MaterialCommunityIcons name="trash-can-outline" size={17} color={COLORS.white} />
+          </Pressable>
+        </View>
+      )}
+    </View>
   );
 }
 
@@ -1061,6 +1103,9 @@ const styles = StyleSheet.create({
   chipText: { color: COLORS.ink, fontSize: 13, fontWeight: "700" },
   iconButton: { width: 38, height: 38, borderRadius: 10, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.white, alignItems: "center", justifyContent: "center" },
   card: { marginBottom: GAP, borderRadius: 16, overflow: "hidden", backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.border },
+  cardAdminActions: { position: "absolute", top: 8, right: 8, flexDirection: "row", gap: 6 },
+  cardAdminButton: { width: 36, height: 36, alignItems: "center", justifyContent: "center", borderRadius: 10, borderWidth: 1, borderColor: "#FFFFFF88", backgroundColor: "#031B0DCC" },
+  cardDeleteButton: { backgroundColor: "#8B1E1EED" },
   media: { width: "100%", backgroundColor: COLORS.greenSoft, alignItems: "center", justifyContent: "center", overflow: "hidden" },
   play: { position: "absolute", width: 48, height: 48, borderRadius: 24, backgroundColor: "#166534D9", borderWidth: 2, borderColor: COLORS.white, alignItems: "center", justifyContent: "center" },
   cardCopy: { padding: 10, gap: 2 },

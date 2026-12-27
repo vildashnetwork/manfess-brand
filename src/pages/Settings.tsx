@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { toast } from "sonner";
-import { Shield, Database, Plus, Pencil, Trash2, Search, X, Users, UserCog, Loader2, Save, CalendarClock, DollarSign, Mail } from "lucide-react";
+import { Shield, Database, Plus, Pencil, Trash2, Search, X, Users, UserCog, Loader2, Save, CalendarClock, DollarSign, Mail, Server, LockKeyhole } from "lucide-react";
 import { CompactPageLoader } from "@/components/CompactPageLoader";
 import { useLanguage } from "@/lib/language";
 import { currentUser, getAuthToken } from "@/lib/auth";
@@ -29,6 +29,29 @@ type PayrollClass = {
   cycle: string;
   ratePerPeriod: number;
 };
+
+type AppAccessAction = "confirm-payment" | "block" | "unblock";
+type AppAccessStatus = {
+  amountUsd: number;
+  cycleDays: number;
+  dueAt: string;
+  paymentConfirmedAt: string | null;
+  manuallyBlocked: boolean;
+  blocked: boolean;
+  blockedReason: "manual" | "payment_due" | null;
+};
+
+function isAppAccessStatus(value: unknown): value is AppAccessStatus {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const status = value as Record<string, unknown>;
+  return typeof status.blocked === "boolean" && typeof status.dueAt === "string";
+}
+
+function formatAccessDate(value: string | null): string {
+  if (!value) return "No payment recorded yet";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Date unavailable" : date.toLocaleString();
+}
 
 const currentAcademicYear = () => {
   const now = new Date();
@@ -76,7 +99,7 @@ export function SettingsPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [roleFilter, setRoleFilter] = useState<string>("all");
   const [deleteLoading, setDeleteLoading] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"school" | "users" | "email">("school");
+  const [activeTab, setActiveTab] = useState<"school" | "users" | "email" | "app-access">("school");
   const [schoolSettings, setSchoolSettings] = useState<SchoolSettingsForm>(() => ({
     ...DEFAULT_SCHOOL_SETTINGS,
     section: "englophone",
@@ -86,6 +109,10 @@ export function SettingsPage() {
   const [savingSchoolSettings, setSavingSchoolSettings] = useState(false);
   const [savingClassRates, setSavingClassRates] = useState(false);
   const [savingTeacherRates, setSavingTeacherRates] = useState(false);
+  const [appAccess, setAppAccess] = useState<AppAccessStatus | null>(null);
+  const [appAccessLoading, setAppAccessLoading] = useState(true);
+  const [appAccessError, setAppAccessError] = useState("");
+  const [appAccessAction, setAppAccessAction] = useState<AppAccessAction | "">("");
 
   // Check if ID is a MongoDB ObjectId
   const isDatabaseId = (id: string) => {
@@ -148,6 +175,29 @@ export function SettingsPage() {
     fetchUsers();
     fetchSchoolSettings();
   }, [section]);
+
+  useEffect(() => {
+    let active = true;
+    axios.get(`${API_BASE}/access-status`)
+      .then((response) => {
+        if (!isAppAccessStatus(response.data?.data)) {
+          throw new Error("The server returned an invalid app access status.");
+        }
+        if (active) setAppAccess(response.data.data);
+      })
+      .catch((error: unknown) => {
+        const message = axios.isAxiosError<{ message?: string }>(error)
+          ? error.response?.data?.message || "Could not load server access status."
+          : error instanceof Error ? error.message : "Could not load server access status.";
+        if (active) setAppAccessError(message);
+      })
+      .finally(() => {
+        if (active) setAppAccessLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const fetchSchoolSettings = async () => {
     try {
@@ -232,6 +282,49 @@ export function SettingsPage() {
       toast.error(error.response?.data?.message || t("Could not save teacher monthly amounts"));
     } finally {
       setSavingTeacherRates(false);
+    }
+  };
+
+  const updateAppAccess = async (action: AppAccessAction) => {
+    const confirmation = {
+      "confirm-payment": {
+        title: "Confirm $10 server payment",
+        body: "Only confirm after receiving the payment. This opens the app for non-admin users for a new 30-day period.",
+      },
+      block: {
+        title: "Block app access now",
+        body: "Teachers, bursars, and other non-admin users will be blocked immediately. Administrators remain exempt.",
+      },
+      unblock: {
+        title: "Remove manual block",
+        body: "If the 30-day payment period has expired, non-admin users will still need a confirmed payment to regain access.",
+      },
+    }[action];
+    if (!window.confirm(`${confirmation.title}\n\n${confirmation.body}`)) return;
+
+    setAppAccessAction(action);
+    setAppAccessError("");
+    try {
+      const response = await axios.patch(`${API_BASE}/access-control`, { action });
+      if (!isAppAccessStatus(response.data?.data)) {
+        throw new Error("The server returned an invalid app access status.");
+      }
+      setAppAccess(response.data.data);
+      toast.success(
+        action === "confirm-payment"
+          ? "The $10 server payment is recorded. Access is open for 30 days."
+          : action === "block"
+            ? "The app is blocked for non-admin users."
+            : "The manual block is removed. Overdue access still requires payment confirmation.",
+      );
+    } catch (error: unknown) {
+      const message = axios.isAxiosError<{ message?: string }>(error)
+        ? error.response?.data?.message || "Could not update app access."
+        : error instanceof Error ? error.message : "Could not update app access.";
+      setAppAccessError(message);
+      toast.error(message);
+    } finally {
+      setAppAccessAction("");
     }
   };
 
@@ -401,6 +494,15 @@ export function SettingsPage() {
               <Mail className="size-4" /> {t("Email Center")}
             </button>
           )}
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("app-access")}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold ${activeTab === "app-access" ? "bg-[#121212] text-white" : "text-black/60 hover:bg-stone-50"}`}
+            >
+              <Server className="size-4" /> App Access
+            </button>
+          )}
         </div>
       </div>
 
@@ -542,6 +644,63 @@ export function SettingsPage() {
         </div>
       ) : activeTab === "email" && isAdmin ? (
         <EmailCenter />
+      ) : activeTab === "app-access" && isAdmin ? (
+        <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+          <div className="mb-5 flex items-start gap-3">
+            <Server className="mt-0.5 size-5 shrink-0 text-brand" />
+            <div>
+              <h2 className="font-display text-lg font-bold">MANFESS Server Access</h2>
+              <p className="mt-1 text-sm text-black/55">The $10 server payment covers 30 days. Only record a payment after it has been received.</p>
+            </div>
+          </div>
+          {appAccessError && <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{appAccessError}</div>}
+          {appAccessLoading ? (
+            <div className="flex items-center gap-2 py-5 text-sm text-black/50"><Loader2 className="size-4 animate-spin" /> Loading access status…</div>
+          ) : appAccess ? (
+            <>
+              <div className={`flex items-start gap-3 rounded-xl border p-4 ${appAccess.blocked ? "border-red-200 bg-red-50" : "border-emerald-200 bg-emerald-50"}`}>
+                <LockKeyhole className={`mt-0.5 size-5 shrink-0 ${appAccess.blocked ? "text-red-700" : "text-emerald-700"}`} />
+                <div>
+                  <h3 className="font-bold">{appAccess.blocked ? "App access is blocked" : "App access is active"}</h3>
+                  <p className="mt-1 text-sm text-black/55">
+                    {appAccess.blockedReason === "manual"
+                      ? "Access was blocked manually by an administrator."
+                      : appAccess.blockedReason === "payment_due"
+                        ? "The 30-day payment period has ended."
+                        : "Administrators always retain access."}
+                  </p>
+                </div>
+              </div>
+              <div className="mt-4 grid gap-2 rounded-xl bg-stone-50 p-4 text-sm sm:grid-cols-2">
+                <p><strong>Payment:</strong> $10 USD every 30 days</p>
+                <p><strong>Next payment due:</strong> {formatAccessDate(appAccess.dueAt)}</p>
+                <p className="sm:col-span-2"><strong>Last payment confirmed:</strong> {formatAccessDate(appAccess.paymentConfirmedAt)}</p>
+              </div>
+              <div className="mt-5 flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={() => void updateAppAccess("confirm-payment")}
+                  disabled={Boolean(appAccessAction)}
+                  className="min-h-11 rounded-xl bg-brand px-4 py-2 text-sm font-bold text-white hover:bg-brand/90 disabled:opacity-50"
+                >
+                  {appAccessAction === "confirm-payment" ? "Saving…" : "Confirm $10 payment"}
+                </button>
+                {(!appAccess.blocked || appAccess.manuallyBlocked) && (
+                  <button
+                    type="button"
+                    onClick={() => void updateAppAccess(appAccess.manuallyBlocked ? "unblock" : "block")}
+                    disabled={Boolean(appAccessAction)}
+                    className={`min-h-11 rounded-xl border px-4 py-2 text-sm font-bold disabled:opacity-50 ${appAccess.manuallyBlocked ? "border-stone-300 bg-white text-black/70 hover:bg-stone-50" : "border-red-200 bg-red-50 text-red-800 hover:bg-red-100"}`}
+                  >
+                    {appAccessAction === "block" ? "Blocking…" : appAccess.manuallyBlocked ? "Remove manual block" : "Block app now"}
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <p className="text-sm text-black/55">App access status is unavailable. Retry by reopening School Settings.</p>
+          )}
+        </section>
       ) : (
         <>
 

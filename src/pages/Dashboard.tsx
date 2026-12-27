@@ -137,14 +137,17 @@ const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back-akyo.onre
 
 interface DashboardSummary {
   totalStudents: number;
+  studentsAssessed: number | null;
+  marksRecorded: number | null;
+  overallAverage: number | null;
   totalTeachers: number;
   totalClasses: number;
   totalFeesPaid: number;
   totalFeesDue: number;
   passRate: number;
-  classAvgs: { name: string; avg: number }[];
+  classAvgs: { name: string; avg: number; studentsAssessed?: number }[];
   bestClass: { name: string; avg: number } | null;
-  subjectAvgs: { name: string; avg: number }[];
+  subjectAvgs: { name: string; avg: number; markCount?: number }[];
   bestSubject: { name: string; avg: number } | null;
   top: { id: string; avg: number; rank: number; student: { fullName: string; department: string } }[];
   trend: { sequence: string; average: number | null }[];
@@ -153,6 +156,9 @@ interface DashboardSummary {
 
 const EMPTY_DASHBOARD: DashboardSummary = {
   totalStudents: 0,
+  studentsAssessed: null,
+  marksRecorded: null,
+  overallAverage: null,
   totalTeachers: 0,
   totalClasses: 0,
   totalFeesPaid: 0,
@@ -206,6 +212,11 @@ export function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [performanceView, setPerformanceView] = useState<"classes" | "subjects">("classes");
+  const assessmentCoverage = data.studentsAssessed !== null && data.totalStudents > 0
+    ? Math.min(100, (data.studentsAssessed / data.totalStudents) * 100)
+    : null;
+  const totalFees = data.totalFeesPaid + data.totalFeesDue;
+  const feeRecoveryRate = totalFees > 0 ? Math.min(100, (data.totalFeesPaid / totalFees) * 100) : null;
 
   const fetchData = async () => {
     try {
@@ -275,13 +286,45 @@ export function Dashboard() {
         />
       </div>
 
+      <section aria-label="Advanced statistics" className="space-y-3">
+        <h2 className="font-display text-sm font-bold text-black/70">Advanced statistics</h2>
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+          <Kpi
+            icon={Users}
+            label="Students Assessed"
+            value={data.studentsAssessed === null ? "—" : data.studentsAssessed.toLocaleString()}
+            hint={assessmentCoverage === null ? "Assessment coverage unavailable" : `${assessmentCoverage.toFixed(1)}% of enrolled students`}
+          />
+          <Kpi
+            icon={Award}
+            label="Overall Average"
+            value={data.overallAverage === null ? "—" : `${data.overallAverage.toFixed(1)} / 20`}
+            hint="Average of assessed students"
+          />
+          <Kpi
+            icon={TrendingUp}
+            label="Marks Recorded"
+            value={data.marksRecorded === null ? "—" : data.marksRecorded.toLocaleString()}
+            hint="Across all subjects and sequences"
+          />
+          <Kpi
+            icon={Wallet}
+            label="Fee Recovery"
+            value={feeRecoveryRate === null ? "—" : `${feeRecoveryRate.toFixed(1)}%`}
+            hint={totalFees ? `${(data.totalFeesDue / 1_000_000).toFixed(1)}M XAF still outstanding` : "No fee balance recorded"}
+          />
+        </div>
+      </section>
+
       {/* Charts */}
       <div className="grid lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 bg-white rounded-2xl border border-stone-200 p-6 shadow-sm">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
             <div>
               <h3 className="font-display font-bold">{performanceView === "classes" ? labels.classAverages : labels.subjectAverages}</h3>
-              <p className="text-xs text-black/50 mt-0.5">{labels.avg} · {performanceView === "classes" ? data.classAvgs.length : data.subjectAvgs.length} {labels.shown}</p>
+              <p className="text-xs text-black/50 mt-0.5">
+                {performanceView === "classes" ? "Average of assessed students" : "Average mark score"} · {performanceView === "classes" ? data.classAvgs.length : data.subjectAvgs.length} {labels.shown}
+              </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 sm:justify-end">
               <div className="inline-flex rounded-lg border border-stone-200 bg-stone-50 p-1">

@@ -106,7 +106,18 @@ function SignInScreen({ onSignedIn }: { onSignedIn: (user: User) => Promise<void
 
   useEffect(() => {
     let isMounted = true;
-    apiGet<LoginGallerySlide[]>("/gallery")
+    const fetchSlides = async () => {
+      try {
+        return await apiGet<LoginGallerySlide[]>("/login-gallery");
+      } catch (error) {
+        if (!(error instanceof Error) || !(/\b404\b|not found/i.test(error.message))) {
+          throw error;
+        }
+        return apiGet<LoginGallerySlide[]>("/gallery");
+      }
+    };
+
+    fetchSlides()
       .then((items) => {
         if (!isMounted || !Array.isArray(items)) return;
         setGallerySlides(

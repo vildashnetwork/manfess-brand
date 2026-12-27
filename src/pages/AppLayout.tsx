@@ -4,12 +4,28 @@ import {
   LayoutDashboard, Users, GraduationCap, BookOpen, ClipboardEdit,
   FileText, Wallet, Settings, LogOut, Menu, X, Bell, ArrowUpRight,
   Calendar, DollarSign, Download, IdCard, ChartNoAxesCombined,
-  Images,
+  Images, LockKeyhole, RefreshCw,
 } from "lucide-react";
 import { currentUser, logout } from "@/lib/auth";
 import { useLanguage } from "@/lib/language";
 import { SchoolLogo } from "@/components/SchoolLogo";
 import type { User, Role } from "@/lib/types";
+import axios from "axios";
+
+const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back-akyo.onrender.com/api";
+const ACCESS_STATUS_POLL_MS = 30_000;
+
+type AppAccessStatus = {
+  blocked: boolean;
+  dueAt: string;
+  blockedReason: "manual" | "payment_due" | null;
+};
+
+function isAppAccessStatus(value: unknown): value is AppAccessStatus {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const status = value as Record<string, unknown>;
+  return typeof status.blocked === "boolean" && typeof status.dueAt === "string";
+}
 
 type NavItem = {
   to: string;
@@ -47,6 +63,10 @@ export function AppLayout() {
   const { pathname } = useLocation();
   const { t } = useLanguage();
   const [user, setUser] = useState<User | null>(null);
+  const [appAccessStatus, setAppAccessStatus] = useState<AppAccessStatus | null>(null);
+  const [appAccessLoading, setAppAccessLoading] = useState(true);
+  const [appAccessError, setAppAccessError] = useState("");
+  const [appAccessRefresh, setAppAccessRefresh] = useState(0);
   const [open, setOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -63,6 +83,44 @@ export function AppLayout() {
     if (!u) { navigate("/login", { replace: true }); return; }
     setUser(u);
   }, [navigate]);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    const refreshAccess = async () => {
+      try {
+        const response = await axios.get(`${API_BASE}/access-status`);
+        const status = response.data?.data;
+        if (!isAppAccessStatus(status)) {
+          throw new Error("The server returned an invalid app access status.");
+        }
+        if (active) {
+          setAppAccessStatus(status);
+          setAppAccessError("");
+          setAppAccessLoading(false);
+        }
+      } catch (error) {
+        if (active) {
+          setAppAccessError(
+            axios.isAxiosError<{ message?: string }>(error)
+              ? error.response?.data?.message || "Could not check MANFESS server access."
+              : error instanceof Error ? error.message : "Could not check MANFESS server access.",
+          );
+          setAppAccessLoading(false);
+        }
+      }
+    };
+
+    setAppAccessLoading(true);
+    void refreshAccess();
+    const timer = window.setInterval(() => void refreshAccess(), ACCESS_STATUS_POLL_MS);
+    window.addEventListener("focus", refreshAccess);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshAccess);
+    };
+  }, [user, appAccessRefresh]);
 
   useEffect(() => {
     setOpen(false);
@@ -107,6 +165,52 @@ export function AppLayout() {
   const items = useMemo(() => user ? NAV.filter((n) => n.roles.includes(user.role)) : [], [user]);
 
   if (!user) return null;
+  const isAdmin = ["admin", "super_admin"].includes(user.role);
+  const signOut = () => {
+    logout();
+    navigate("/login");
+  };
+
+  if (!isAdmin && !appAccessStatus && appAccessLoading) {
+    return (
+      <AppAccessGate
+        title="Checking MANFESS access…"
+        message="Please wait while the server payment status is checked."
+        loading
+        onSignOut={signOut}
+      />
+    );
+  }
+
+  if (!isAdmin && !appAccessStatus && appAccessError) {
+    return (
+      <AppAccessGate
+        title="Can’t check MANFESS access"
+        message={appAccessError}
+        onRetry={() => {
+          setAppAccessError("");
+          setAppAccessLoading(true);
+          setAppAccessRefresh((value) => value + 1);
+        }}
+        onSignOut={signOut}
+      />
+    );
+  }
+
+  if (!isAdmin && appAccessStatus?.blocked) {
+    const message = appAccessStatus.blockedReason === "payment_due"
+      ? "The $10 MANFESS server payment has not yet been confirmed. Please contact your administrator to confirm payment and restore app access."
+      : "MANFESS access has been paused. Please contact your administrator about the $10 server payment.";
+    return (
+      <AppAccessGate
+        title="MANFESS is temporarily unavailable"
+        message={message}
+        detail={appAccessStatus.blockedReason === "payment_due" ? `Payment due since ${new Date(appAccessStatus.dueAt).toLocaleDateString()}.` : undefined}
+        blocked
+        onSignOut={signOut}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-stone-50 font-sans text-[#121212] flex">
@@ -212,6 +316,49 @@ export function AppLayout() {
         <div className="px-3 py-4 sm:p-6 lg:p-8"><Outlet /></div>
       </main>
     </div>
+  );
+}
+
+function AppAccessGate({
+  title,
+  message,
+  detail,
+  blocked = false,
+  loading = false,
+  onRetry,
+  onSignOut,
+}: {
+  title: string;
+  message: string;
+  detail?: string;
+  blocked?: boolean;
+  loading?: boolean;
+  onRetry?: () => void;
+  onSignOut?: () => void;
+}) {
+  return (
+    <main className="grid min-h-screen place-items-center bg-stone-50 px-5 py-10 text-[#121212]">
+      <section className="w-full max-w-lg rounded-3xl border border-stone-200 bg-white p-7 text-center shadow-sm sm:p-10">
+        <SchoolLogo size={58} className="mx-auto rounded-xl bg-white object-contain" />
+        <div className={`mx-auto mt-5 grid size-14 place-items-center rounded-2xl ${blocked ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"}`}>
+          {loading ? <RefreshCw className="size-6 animate-spin" /> : <LockKeyhole className="size-6" />}
+        </div>
+        <p className="mt-5 text-[10px] font-black uppercase tracking-[0.18em] text-brand">MANFESS EVENING SCHOOL</p>
+        <h1 className="mt-2 font-display text-2xl font-extrabold">{title}</h1>
+        <p className="mt-3 text-sm leading-6 text-black/65">{message}</p>
+        {detail && <p className="mt-3 text-xs font-semibold text-black/45">{detail}</p>}
+        {onRetry && (
+          <button type="button" onClick={onRetry} className="mt-6 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#121212] px-5 text-sm font-bold text-white hover:bg-black">
+            <RefreshCw className="size-4" /> Try again
+          </button>
+        )}
+        {onSignOut && (
+          <button type="button" onClick={onSignOut} className="mt-6 min-h-11 w-full rounded-xl bg-[#121212] px-5 text-sm font-bold text-white hover:bg-black">
+            Sign out
+          </button>
+        )}
+      </section>
+    </main>
   );
 }
 

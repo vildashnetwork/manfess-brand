@@ -53,6 +53,7 @@ interface GalleryPost {
   resourceType: ResourceType;
   uploadedBy?: string;
   createdAt: string;
+  emailNotificationWarning?: string;
 }
 
 interface ApiResponse<T> {
@@ -296,7 +297,11 @@ export function GalleryPage() {
           token,
         );
         setPosts((current) => [newPost, ...current]);
-        toast.success("Your moment is now in the MANFESS gallery.");
+        if (newPost.emailNotificationWarning) {
+          toast.warning(newPost.emailNotificationWarning);
+        } else {
+          toast.success("Your moment is now in the MANFESS gallery and update emails were sent.");
+        }
       }
       setEditorOpen(false);
       setEditingPost(null);

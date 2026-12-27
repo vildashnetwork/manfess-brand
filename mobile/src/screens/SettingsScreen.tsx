@@ -40,7 +40,18 @@ const ROLE_OPTIONS = [
   { label: "Bursar", value: "bursar" },
 ];
 
-type UserTab = "school" | "users" | "email";
+type UserTab = "school" | "users" | "email" | "server-access";
+type AppAccessAction = "confirm-payment" | "block" | "unblock";
+type AppAccessStatus = {
+  amountUsd: number;
+  cycleDays: number;
+  cycleStartedAt: string;
+  dueAt: string;
+  paymentConfirmedAt: string | null;
+  manuallyBlocked: boolean;
+  blocked: boolean;
+  blockedReason: "manual" | "payment_due" | null;
+};
 type SchoolSettings = {
   academicYear: string;
   section: string;
@@ -97,6 +108,30 @@ function userFullName(user: RecordItem): string {
   return String(user.name ?? user.fullName ?? entityName(user));
 }
 
+function readAppAccessStatus(value: unknown): AppAccessStatus {
+  if (!objectRecord(value) || typeof value.blocked !== "boolean" || typeof value.dueAt !== "string") {
+    throw new Error("The server returned an invalid app access status.");
+  }
+  return {
+    amountUsd: Number(value.amountUsd) || 10,
+    cycleDays: Number(value.cycleDays) || 30,
+    cycleStartedAt: String(value.cycleStartedAt ?? ""),
+    dueAt: value.dueAt,
+    paymentConfirmedAt: typeof value.paymentConfirmedAt === "string" ? value.paymentConfirmedAt : null,
+    manuallyBlocked: value.manuallyBlocked === true,
+    blocked: value.blocked,
+    blockedReason: value.blockedReason === "manual" || value.blockedReason === "payment_due"
+      ? value.blockedReason
+      : null,
+  };
+}
+
+function formatAccessDate(value: string | null): string {
+  if (!value) return "No payment recorded yet";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Date unavailable" : date.toLocaleString();
+}
+
 export function SettingsScreen({ user }: { user: User }) {
   const users = useRecords(`/users?section=${SCHOOL_SECTION}`);
   const classes = useRecords(`/classes?section=${SCHOOL_SECTION}`);
@@ -122,6 +157,31 @@ export function SettingsScreen({ user }: { user: User }) {
   const [emailRefresh, setEmailRefresh] = useState(0);
   const [emailError, setEmailError] = useState("");
   const [userEmails, setUserEmails] = useState<Record<string, string>>({});
+  const [appAccess, setAppAccess] = useState<AppAccessStatus | null>(null);
+  const [appAccessLoading, setAppAccessLoading] = useState(true);
+  const [appAccessError, setAppAccessError] = useState("");
+  const [appAccessAction, setAppAccessAction] = useState<AppAccessAction | "">("");
+  const [appAccessRefresh, setAppAccessRefresh] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    setAppAccessLoading(true);
+    setAppAccessError("");
+    apiGet<unknown>("/access-status")
+      .then((data) => {
+        const status = readAppAccessStatus(data);
+        if (active) setAppAccess(status);
+      })
+      .catch((error: unknown) => {
+        if (active) setAppAccessError(errorMessage(error));
+      })
+      .finally(() => {
+        if (active) setAppAccessLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [appAccessRefresh]);
 
   useEffect(() => {
     let active = true;
@@ -206,8 +266,66 @@ export function SettingsScreen({ user }: { user: User }) {
   const refresh = () => {
     setSettingsRefresh((current) => current + 1);
     setEmailRefresh((current) => current + 1);
+    setAppAccessRefresh((current) => current + 1);
     users.refresh();
     classes.refresh();
+  };
+
+  const updateAppAccess = async (action: AppAccessAction) => {
+    setAppAccessAction(action);
+    setActionError("");
+    setActionMessage("");
+    setAppAccessError("");
+    try {
+      const result = await apiPatch<unknown>("/access-control", { action });
+      const status = readAppAccessStatus(result);
+      setAppAccess(status);
+      setActionMessage(
+        action === "confirm-payment"
+          ? "The $10 server payment is recorded. App access is open for 30 days."
+          : action === "block"
+            ? "The app is blocked for non-admin users."
+            : "The manual block is removed. Overdue access still requires payment confirmation.",
+      );
+    } catch (error) {
+      setAppAccessError(`Could not update app access: ${errorMessage(error)}`);
+    } finally {
+      setAppAccessAction("");
+    }
+  };
+
+  const confirmAppAccessAction = (action: AppAccessAction) => {
+    const details = {
+      "confirm-payment": {
+        title: "Confirm $10 payment",
+        message: "Only confirm after the $10 server payment has been received. This starts a new 30-day period and restores access for non-admin users.",
+        button: "Confirm payment",
+      },
+      block: {
+        title: "Block app access now",
+        message: "Teachers, bursars, and other non-admin users will be blocked immediately. Administrators will still have access.",
+        button: "Block app",
+      },
+      unblock: {
+        title: "Remove manual block",
+        message: "If the 30-day payment period has expired, users will remain blocked until the $10 payment is confirmed.",
+        button: "Remove block",
+      },
+    }[action];
+    const runAction = () => void updateAppAccess(action);
+
+    if (Platform.OS === "web") {
+      if (window.confirm(`${details.title}\n\n${details.message}`)) runAction();
+      return;
+    }
+    Alert.alert(details.title, details.message, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: details.button,
+        style: action === "block" ? "destructive" : "default",
+        onPress: runAction,
+      },
+    ]);
   };
 
   const saveSchoolSettings = async () => {
@@ -435,6 +553,7 @@ export function SettingsScreen({ user }: { user: User }) {
     settingsError,
     activeTab === "users" ? users.error : classes.error,
     activeTab === "users" ? emailError : "",
+    activeTab === "server-access" ? appAccessError : "",
     actionError,
   ].filter(Boolean).join("\n");
   const roleFilterOptions = [
@@ -454,6 +573,7 @@ export function SettingsScreen({ user }: { user: User }) {
           <TabButton label="School Setup" selected={activeTab === "school"} onPress={() => setActiveTab("school")} />
           <TabButton label="User Management" selected={activeTab === "users"} onPress={() => setActiveTab("users")} />
           {isAdmin ? <TabButton label="Email Center" selected={activeTab === "email"} onPress={() => setActiveTab("email")} /> : null}
+          {isAdmin ? <TabButton label="App Access" selected={activeTab === "server-access"} onPress={() => setActiveTab("server-access")} /> : null}
         </View>
 
         {activeTab === "school" ? (
@@ -662,6 +782,59 @@ export function SettingsScreen({ user }: { user: User }) {
               <EmptyState label={users.items.length ? "No users match the selected filters." : "No users were found."} />
             )}
           </InfoCard>
+        ) : activeTab === "server-access" && isAdmin ? (
+          <InfoCard style={screen.card}>
+            <View style={screen.cardHeader}>
+              <View style={screen.cardIcon}><MaterialCommunityIcons name="server-security" size={19} color="#15803D" /></View>
+              <View style={screen.flexCopy}>
+                <Text style={screen.cardTitle}>MANFESS Server Access</Text>
+                <Text style={screen.cardSubtitle}>The $10 server payment covers 30 days. Only record a payment after it has been received.</Text>
+              </View>
+            </View>
+            {appAccessLoading ? <Loading /> : appAccess ? (
+              <>
+                <View style={[screen.accessStatus, appAccess.blocked ? screen.accessBlocked : screen.accessActive]}>
+                  <MaterialCommunityIcons
+                    name={appAccess.blocked ? "lock-outline" : "check-circle-outline"}
+                    size={20}
+                    color={appAccess.blocked ? "#B42318" : "#15803D"}
+                  />
+                  <View style={screen.flexCopy}>
+                    <Text style={screen.accessStatusTitle}>{appAccess.blocked ? "App access is blocked" : "App access is active"}</Text>
+                    <Text style={screen.cardSubtitle}>
+                      {appAccess.blockedReason === "manual"
+                        ? "Access was blocked manually by an administrator."
+                        : appAccess.blockedReason === "payment_due"
+                          ? "The 30-day payment period has ended."
+                          : "Administrators always retain access."}
+                    </Text>
+                  </View>
+                </View>
+                <View style={screen.accessDetails}>
+                  <Text style={screen.accessDetail}>Payment: $10 USD every 30 days</Text>
+                  <Text style={screen.accessDetail}>Next payment due: {formatAccessDate(appAccess.dueAt)}</Text>
+                  <Text style={screen.accessDetail}>Last payment confirmed: {formatAccessDate(appAccess.paymentConfirmedAt)}</Text>
+                </View>
+                <View style={screen.accessActions}>
+                  <ActionButton
+                    title={appAccessAction === "confirm-payment" ? "Saving…" : "Confirm $10 payment"}
+                    onPress={() => confirmAppAccessAction("confirm-payment")}
+                    disabled={Boolean(appAccessAction)}
+                  />
+                  {(!appAccess.blocked || appAccess.manuallyBlocked) ? (
+                    <ActionButton
+                      title={appAccessAction === "block" ? "Blocking…" : appAccess.manuallyBlocked ? "Remove manual block" : "Block app now"}
+                      quiet={!appAccess.manuallyBlocked}
+                      onPress={() => confirmAppAccessAction(appAccess.manuallyBlocked ? "unblock" : "block")}
+                      disabled={Boolean(appAccessAction)}
+                    />
+                  ) : null}
+                </View>
+              </>
+            ) : (
+              <EmptyState label="App access status is unavailable." />
+            )}
+          </InfoCard>
         ) : isAdmin ? <EmailCampaignTab /> : null}
       </View>
       <FormSheet form={form} onClose={() => setForm(null)} />
@@ -721,6 +894,13 @@ const screen = StyleSheet.create({
   flexCopy: { flex: 1, minWidth: 0 },
   cardTitle: { color: "#17231B", fontSize: 14, fontWeight: "900" },
   cardSubtitle: { color: "#68756B", fontSize: 9, lineHeight: 14, marginTop: 3 },
+  accessStatus: { flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderRadius: 11, padding: 12 },
+  accessBlocked: { borderColor: "#F2C8C5", backgroundColor: "#FFF4F2" },
+  accessActive: { borderColor: "#C6E3CF", backgroundColor: "#F0FAF2" },
+  accessStatusTitle: { color: "#17231B", fontSize: 12, fontWeight: "900" },
+  accessDetails: { gap: 6, padding: 11, borderRadius: 10, backgroundColor: "#F7F9F7" },
+  accessDetail: { color: "#34443A", fontSize: 10, lineHeight: 15, fontWeight: "700" },
+  accessActions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   fieldGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   field: { flexGrow: 1, flexBasis: "46%", minWidth: 140, gap: 5 },
   fieldLabel: { color: "#68756B", fontSize: 9, fontWeight: "900", letterSpacing: 0.3 },

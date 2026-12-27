@@ -430,6 +430,8 @@ export function FeesScreen({ user }: { user: User }) {
 
     setPayingStudent(null);
     students.refresh();
+    const emailNotificationWarning = String(response.emailNotificationWarning ?? "");
+    let receiptWarning = "";
     if (withPrint) {
       const savedReceipt = response && typeof response === "object" ? response : {};
       try {
@@ -442,9 +444,12 @@ export function FeesScreen({ user }: { user: User }) {
           paidAt: savedReceipt.paidAt ? String(savedReceipt.paidAt) : new Date(),
         }));
       } catch (error) {
-        notice("Payment recorded; receipt could not be printed", errorMessage(error));
+        receiptWarning = `Receipt could not be printed: ${errorMessage(error)}`;
       }
-    } else {
+    }
+    if (emailNotificationWarning || receiptWarning) {
+      notice("Payment recorded with an issue", [emailNotificationWarning, receiptWarning].filter(Boolean).join("\n\n"));
+    } else if (!withPrint) {
       notice(
         "Payment recorded",
         feeType === "registration"

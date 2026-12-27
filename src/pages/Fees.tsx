@@ -445,6 +445,9 @@ export function FeesPage() {
         recordedBy: "admin",
       });
       toast.success(paymentType === "registration" ? "Registration fee payment recorded" : `Tuition installment ${installmentNumber} recorded`);
+      if (response.data?.data?.emailNotificationWarning) {
+        toast.warning(response.data.data.emailNotificationWarning);
+      }
       const className = classes.find((item) => item.id === payingStudent.classId)?.className;
       const receiptData = response.data?.data;
       const studentName = payingStudent.fullName;
