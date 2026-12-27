@@ -21,6 +21,7 @@ import { ClassListGeneratorPage } from "@/pages/ClassListGenerator";
 import { TimetableAdminPage } from "@/pages/Timestable";
 import { TeacherTimetableView } from "@/pages/Teacherstimetable";
 import { TeacherAttendancePage, TeacherSalaryPage } from "@/pages/Salary";
+import { GalleryPage } from "@/pages/Gallery";
 export default function App() {
   return (
     <BrowserRouter>
@@ -45,6 +46,7 @@ export default function App() {
           <Route path="class-lists" element={<ClassListGeneratorPage />} />
           <Route path="fees" element={<FeesPage />} />
           <Route path="finance" element={<FinancePage />} />
+          <Route path="gallery" element={<GalleryPage />} />
           <Route path="promotion" element={<PromotionPage />} />
           <Route path="settings" element={<SettingsPage />} />
         </Route>

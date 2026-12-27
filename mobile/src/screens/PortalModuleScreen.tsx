@@ -5,6 +5,7 @@ import { ClassesScreen } from "./ClassesScreen";
 import { CashFlowScreen } from "./CashFlowScreen";
 import { DashboardScreen } from "./DashboardScreen";
 import { FeesScreen } from "./FeesScreen";
+import { GalleryScreen } from "./GalleryScreen";
 import { PayrollScreen } from "./PayrollScreen";
 import { PromotionScreen } from "./PromotionScreen";
 import { ReportCardsScreen } from "./ReportCardsScreen";
@@ -36,6 +37,7 @@ export function PortalModuleScreen({
   if (page === "timetable") return <SchoolTimetableScreen user={user} />;
   if (page === "teacher-timetable") return <TeacherTimetableScreen user={user} />;
   if (page === "fees") return <FeesScreen user={user} />;
+  if (page === "gallery") return <GalleryScreen user={user} />;
   if (page === "cash-flow") {
     if (user.role !== "bursar") {
       return (

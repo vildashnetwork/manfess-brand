@@ -4,6 +4,7 @@ import {
   LayoutDashboard, Users, GraduationCap, BookOpen, ClipboardEdit,
   FileText, Wallet, Settings, LogOut, Menu, X, Bell, ArrowUpRight,
   Calendar, DollarSign, Download, IdCard, ChartNoAxesCombined,
+  Images,
 } from "lucide-react";
 import { currentUser, logout } from "@/lib/auth";
 import { useLanguage } from "@/lib/language";
@@ -35,6 +36,7 @@ const NAV: NavItem[] = [
   { to: "/app/promotion", label: "Promotion", icon: ArrowUpRight, roles: ["super_admin", "admin"] },
   { to: "/app/fees", label: "Fees & Finance", icon: Wallet, roles: ["super_admin", "admin", "bursar"] },
   { to: "/app/finance", label: "Expenses & Cash Flow", icon: ChartNoAxesCombined, roles: ["bursar"] },
+  { to: "/app/gallery", label: "MANFESS Gallery", icon: Images, roles: ALL },
   { to: "/app/teacher-salaries", label: "Teacher Salaries", icon: DollarSign, roles: ["super_admin", "admin", "bursar"] },
   { to: "/app/timetable", label: "Timetable", icon: Calendar, roles: ["super_admin", "admin"] },
   { to: "/app/settings", label: "School Settings", icon: Settings, roles: ["super_admin", "admin"] },
@@ -229,6 +231,7 @@ function getPageTitle(p: string) {
   if (p.startsWith("/app/promotion")) return "Promotion";
   if (p.startsWith("/app/fees")) return "Fees & Finance";
   if (p.startsWith("/app/finance")) return "Expenses & Cash Flow";
+  if (p.startsWith("/app/gallery")) return "MANFESS Gallery";
   if (p.startsWith("/app/settings")) return "School Settings";
   return "MANFESS EVENING SCHOOL";
 }

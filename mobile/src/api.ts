@@ -1,4 +1,7 @@
 import type { Mark, User } from "./types";
+import { Platform } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as SecureStore from "expo-secure-store";
 
 const API_BASE =
   process.env.EXPO_PUBLIC_API_URL?.replace(/\/+$/, "") ??
@@ -10,15 +13,34 @@ interface ApiResponse<T> {
   errors?: unknown;
   validationErrors?: unknown;
   data: T;
+  accessToken?: string;
+}
+
+const GALLERY_TOKEN_KEY = "manfess-gallery-token";
+
+export async function getApiAuthToken(): Promise<string | null> {
+  return Platform.OS === "web"
+    ? AsyncStorage.getItem(GALLERY_TOKEN_KEY)
+    : SecureStore.getItemAsync(GALLERY_TOKEN_KEY);
+}
+
+export async function clearApiAuthToken(): Promise<void> {
+  if (Platform.OS === "web") {
+    await AsyncStorage.removeItem(GALLERY_TOKEN_KEY);
+  } else {
+    await SecureStore.deleteItemAsync(GALLERY_TOKEN_KEY);
+  }
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = await getApiAuthToken();
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
       ...init,
       headers: {
         Accept: "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(init?.body ? { "Content-Type": "application/json" } : {}),
         ...init?.headers,
       },
@@ -68,6 +90,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const message = payload.message || `Request failed (${response.status}).`;
     throw new Error(detailMessage ? `${message}: ${detailMessage}` : message);
   }
+  if (typeof payload.accessToken === "string") {
+    if (Platform.OS === "web") {
+      await AsyncStorage.setItem(GALLERY_TOKEN_KEY, payload.accessToken);
+    } else {
+      await SecureStore.setItemAsync(GALLERY_TOKEN_KEY, payload.accessToken);
+    }
+  }
   return payload.data;
 }
 
@@ -92,10 +121,12 @@ export function apiDelete<T>(path: string) {
 }
 
 export function signIn(username: string): Promise<User> {
-  return request<User>("/login", {
-    method: "POST",
-    body: JSON.stringify({ username: username.trim() }),
-  });
+  return clearApiAuthToken().then(() =>
+    request<User>("/login", {
+      method: "POST",
+      body: JSON.stringify({ username: username.trim() }),
+    }),
+  );
 }
 
 export function fetchClasses() {

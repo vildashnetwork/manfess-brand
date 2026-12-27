@@ -64,6 +64,11 @@ export function LoginPage() {
         // Store user data in localStorage
         localStorage.setItem("mams-user", JSON.stringify(user));
         localStorage.setItem("isAuthenticated", "true");
+        if (response.data.accessToken) {
+          localStorage.setItem("mams-token", response.data.accessToken);
+        } else {
+          localStorage.removeItem("mams-token");
+        }
 
         toast.success(`Welcome back, ${user.name}!`);
 
@@ -209,6 +214,7 @@ export function login(user: User): User {
   if (typeof window !== "undefined") {
     localStorage.setItem("mams-user", JSON.stringify(user));
     localStorage.setItem("isAuthenticated", "true");
+    localStorage.removeItem("mams-token");
   }
   return user;
 }
@@ -217,6 +223,7 @@ export function logout() {
   if (typeof window !== "undefined") {
     localStorage.removeItem("mams-user");
     localStorage.removeItem("isAuthenticated");
+    localStorage.removeItem("mams-token");
   }
 }
 

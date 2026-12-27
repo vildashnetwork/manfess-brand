@@ -16,7 +16,7 @@ import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { PortalScreen } from "./src/screens/PortalScreen";
 import { SchoolLogo } from "./src/components/SchoolLogo";
-import { signIn } from "./src/api";
+import { clearApiAuthToken, signIn } from "./src/api";
 import type { User } from "./src/types";
 
 const USER_KEY = "manfess-mobile-user";
@@ -37,7 +37,10 @@ export default function App() {
   }, []);
 
   const handleSignOut = useCallback(async () => {
-    await SecureStore.deleteItemAsync(USER_KEY);
+    await Promise.all([
+      SecureStore.deleteItemAsync(USER_KEY),
+      clearApiAuthToken(),
+    ]);
     setUser(null);
   }, []);
 

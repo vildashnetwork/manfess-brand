@@ -29,6 +29,7 @@ export type PageId =
   | "promotion"
   | "fees"
   | "cash-flow"
+  | "gallery"
   | "teacher-salaries"
   | "timetable"
   | "settings";
@@ -56,6 +57,7 @@ const NAVIGATION: NavigationItem[] = [
   { id: "promotion", label: "Promotion", icon: "arrow-up-bold-circle-outline", roles: ["super_admin", "admin"] },
   { id: "fees", label: "Fees & Finance", icon: "wallet-outline", roles: ["super_admin", "admin", "bursar"] },
   { id: "cash-flow", label: "Expenses & Cash Flow", icon: "cash-register", roles: ["bursar"] },
+  { id: "gallery", label: "MANFESS Gallery", icon: "image-multiple-outline", roles: EVERYONE },
   { id: "teacher-salaries", label: "Teacher Salaries", icon: "cash-multiple", roles: ["super_admin", "admin", "bursar"] },
   { id: "timetable", label: "Timetable", icon: "calendar-month-outline", roles: ["super_admin", "admin"] },
   { id: "settings", label: "School Settings", icon: "cog-outline", roles: ["super_admin", "admin"] },

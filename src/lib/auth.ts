@@ -2,6 +2,7 @@ import type { Role, User } from "./types";
 import axios from "axios";
 
 const KEY = "mams-user";
+const TOKEN_KEY = "mams-token";
 const API_BASE = "https://manfess-back-akyo.onrender.com/api";
 
 // Fallback users for offline/development
@@ -24,6 +25,11 @@ export async function loginWithUsername(username: string): Promise<{ success: bo
       if (typeof window !== "undefined") {
         localStorage.setItem(KEY, JSON.stringify(user));
         localStorage.setItem("isAuthenticated", "true");
+        if (response.data.accessToken) {
+          localStorage.setItem(TOKEN_KEY, response.data.accessToken);
+        } else {
+          localStorage.removeItem(TOKEN_KEY);
+        }
       }
       return { success: true, user, message: "Login successful" };
     }
@@ -49,6 +55,7 @@ export function login(role: Role): User {
   if (typeof window !== "undefined") {
     localStorage.setItem(KEY, JSON.stringify(user));
     localStorage.setItem("isAuthenticated", "true");
+    localStorage.removeItem(TOKEN_KEY);
   }
   return user;
 }
@@ -73,6 +80,7 @@ export function logout() {
   if (typeof window !== "undefined") {
     localStorage.removeItem(KEY);
     localStorage.removeItem("isAuthenticated");
+    localStorage.removeItem(TOKEN_KEY);
   }
 }
 
@@ -97,6 +105,11 @@ export function isAuthenticated(): boolean {
 export function getUserRole(): Role | null {
   const user = currentUser();
   return user ? user.role : null;
+}
+
+export function getAuthToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(TOKEN_KEY);
 }
 
 // Check if user has a specific role

@@ -7,6 +7,12 @@ report and class lists, student promotion, fees, payroll, and school settings.
 Mark entry supports the 1st and 2nd sequences, with other term sequence pairs
 also available.
 
+The MANFESS Gallery is available to every signed-in role. Administrators can
+publish, edit, and remove photo and video posts; uploads use the same Cloudinary
+cloud and unsigned preset as the web app. The backend must have `JWT_SECRET`
+configured for gallery editing. See `../../manfess-back/GALLERY_SETUP.md` for
+the server and Cloudinary setup requirements.
+
 Report Cards includes First, Second, Third, and Annual term filters. Preview an
 individual report or a class bundle before printing or saving it as PDF.
 Android lets you choose a folder for the PDF, iOS opens the share sheet, and web
