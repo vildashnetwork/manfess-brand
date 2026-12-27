@@ -3,11 +3,10 @@ import { Download, FileSpreadsheet, FileText, GraduationCap, Users } from "lucid
 import axios from "axios";
 import { toast } from "sonner";
 
-const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back.onrender.com/api";
+const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back-akyo.onrender.com/api";
 
 /* ─── MANFESS brand ──────────────────────────────────────────────────────── */
 const SCHOOL_NAME = "MANDUM FAVOURED EVENING SECONDARY SCHOOL (MANFESS)";
-const SCHOOL_SHORT = "MFS";
 const GREEN = "#15803D";
 const GREEN_DARK = "#14532D";
 const GREEN_LIGHT = "#E8F5EC";
@@ -25,6 +24,7 @@ interface Student {
     matricule?: string;
     gender: string;
     classId: string;
+    sequenceScores: Record<string, number | null>;
 }
 
 interface SchoolClass {
@@ -35,13 +35,28 @@ interface SchoolClass {
     section?: string;
 }
 
-const TERMS = [
-    { label: "First Term", sequences: ["1st seq", "2nd seq"] },
-    { label: "Second Term", sequences: ["3rd seq", "4th seq"] },
-    { label: "Third Term", sequences: ["5th seq", "6th seq"] },
-] as const;
+interface Subject {
+    id: string;
+    name: string;
+    code?: string;
+    classIds: string[];
+    classId?: string;
+    teacherId?: string;
+    teacherName?: string;
+    teacherIds?: string[];
+}
 
-type TermLabel = (typeof TERMS)[number]["label"];
+interface Mark {
+    studentId: string;
+    subjectId: string;
+    sequence: string;
+    score: number;
+    subjectName?: string;
+    academicYear?: string;
+    academicyear?: string;
+}
+
+const SEQUENCES = ["1st seq", "2nd seq", "3rd seq", "4th seq", "5th seq", "6th seq"] as const;
 
 /* ─── helpers ────────────────────────────────────────────────────────────── */
 
@@ -72,6 +87,15 @@ function classLabel(schoolClass: SchoolClass): string {
     return [schoolClass.className, schoolClass.department].filter(Boolean).join(" · ");
 }
 
+function idOf(value: unknown): string {
+    if (typeof value === "string" || typeof value === "number") return String(value);
+    if (value && typeof value === "object") {
+        const record = value as Record<string, unknown>;
+        return String(record._id || record.id || "");
+    }
+    return "";
+}
+
 function sexLabel(gender: string): string {
     return gender === "male" ? "M" : gender === "female" ? "F" : "";
 }
@@ -91,7 +115,7 @@ function downloadFile(blob: Blob, fileName: string) {
 
 function buildPageHtml(ctx: {
     schoolClass: SchoolClass;
-    term: TermLabel;
+    subject: string;
     sequences: readonly string[];
     pageStudents: Student[];
     startIndex: number;
@@ -99,28 +123,30 @@ function buildPageHtml(ctx: {
     totalPages: number;
     totalStudents: number;
 }): string {
-    const { schoolClass, term, sequences, pageStudents, startIndex, pageNumber, totalPages, totalStudents } = ctx;
+    const { schoolClass, subject, sequences, pageStudents, startIndex, pageNumber, totalPages, totalStudents } = ctx;
     const cell = `border:1px solid ${GREEN_DARK};padding:0 6px;height:26px;font-size:10.5px;`;
     const headCell = `border:1px solid ${GREEN_DARK};padding:6px 4px;font-size:10px;font-weight:700;text-align:center;background:${GREEN};color:#fff;`;
 
     const rows = Array.from({ length: ROWS_PER_PAGE }, (_, slot) => {
         const student = pageStudents[slot];
-        const blank = `<td style="${cell}"></td>`;
         return `
           <tr style="background:${slot % 2 === 1 ? "#F6FBF7" : "#ffffff"};">
             <td style="${cell}text-align:center;font-weight:600;">${student ? startIndex + slot + 1 : ""}</td>
             <td style="${cell}font-family:monospace;font-size:9.5px;">${student ? escapeHtml(student.matricule || "") : ""}</td>
             <td style="${cell}font-weight:600;">${student ? escapeHtml(student.fullName) : ""}</td>
             <td style="${cell}text-align:center;">${student ? sexLabel(student.gender) : ""}</td>
-            ${sequences.map(() => blank).join("")}
+            ${sequences.map((sequence) => {
+                const score = student?.sequenceScores[sequence];
+                return `<td style="${cell}text-align:center;font-weight:700;">${score == null ? "" : escapeHtml(score)}</td>`;
+            }).join("")}
           
           </tr>`;
     }).join("");
 
-    const fillLine = (label: string, width: string) => `
+    const fillLine = (label: string, width: string, value = "") => `
       <div style="display:flex;align-items:flex-end;gap:6px;width:${width};">
         <span style="font-size:9.5px;font-weight:700;color:${GREEN_DARK};white-space:nowrap;text-transform:uppercase;letter-spacing:0.05em;">${label}</span>
-        <span style="flex:1;border-bottom:1px dotted #333;height:14px;"></span>
+        <span style="flex:1;border-bottom:1px dotted #333;height:14px;font-size:9.5px;padding-left:4px;">${escapeHtml(value)}</span>
       </div>`;
 
     return `
@@ -132,7 +158,7 @@ function buildPageHtml(ctx: {
             Ministère des Enseignements Secondaires
           </div>
           <div style="display:flex;flex-direction:column;align-items:center;gap:3px;max-width:250px;">
-            <div style="width:46px;height:46px;border-radius:50%;background:${GREEN};border:3px solid ${GOLD};display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;font-weight:900;">${SCHOOL_SHORT}</div>
+            <img src="/manfess-school-crest.png" alt="MANFESS school crest" style="width:46px;height:46px;object-fit:contain;border:2px solid ${GOLD};border-radius:50%;background:#fff;" />
             <div style="font-size:10.5px;font-weight:900;color:${GREEN};text-transform:none;text-align:center;line-height:1.25;">${SCHOOL_NAME}</div>
           </div>
           <div style="text-align:right;line-height:1.5;color:${GREEN};">
@@ -143,7 +169,7 @@ function buildPageHtml(ctx: {
         </div>
 
         <div style="display:flex;align-items:center;justify-content:space-between;margin:12px 16px 8px;padding:8px 14px;background:${GREEN_LIGHT};border-left:5px solid ${GREEN};">
-          <div style="font-size:16px;font-weight:800;color:${GREEN};text-transform:uppercase;">Class List · ${escapeHtml(term)}</div>
+          <div style="font-size:16px;font-weight:800;color:${GREEN};text-transform:uppercase;">Annual Class List</div>
           <div style="text-align:right;font-size:9.5px;font-weight:700;color:#52665a;">ACADEMIC YEAR<br/><span style="font-size:12.5px;color:#183328;">${escapeHtml(schoolClass.acedemicYear || "—")}</span></div>
         </div>
 
@@ -154,7 +180,7 @@ function buildPageHtml(ctx: {
         </div>
 
         <div style="display:flex;gap:18px;margin:2px 16px 10px;">
-          ${fillLine("Subject", "42%")}
+          ${fillLine("Subject", "42%", subject)}
           ${fillLine("Teacher", "38%")}
           ${fillLine("Date", "20%")}
         </div>
@@ -198,8 +224,10 @@ function buildPageHtml(ctx: {
 export function ClassListGeneratorPage() {
     const [students, setStudents] = useState<Student[]>([]);
     const [classes, setClasses] = useState<SchoolClass[]>([]);
+    const [subjects, setSubjects] = useState<Subject[]>([]);
+    const [marks, setMarks] = useState<Mark[]>([]);
     const [selectedClassId, setSelectedClassId] = useState("");
-    const [selectedTerm, setSelectedTerm] = useState<TermLabel>("First Term");
+    const [selectedSubjectId, setSelectedSubjectId] = useState("");
     const [loading, setLoading] = useState(true);
     const [classDataLoading, setClassDataLoading] = useState(false);
     const [generatingPdf, setGeneratingPdf] = useState(false);
@@ -235,60 +263,142 @@ export function ClassListGeneratorPage() {
         () => classes.find((schoolClass) => schoolClass.id === selectedClassId) ?? null,
         [classes, selectedClassId],
     );
+    const academicYear = selectedClass?.acedemicYear ?? "";
 
     useEffect(() => {
         if (!selectedClassId) {
             setStudents([]);
+            setSubjects([]);
+            setMarks([]);
             setClassDataLoading(false);
             return;
         }
 
         let cancelled = false;
         setClassDataLoading(true);
-        axios.get(`${API_BASE}/students/class/${selectedClassId}`)
-            .then((response) => {
-                if (cancelled || !response.data.success) return;
-                setStudents(response.data.data.map((student: any) => ({
+        const marksUrl = `${API_BASE}/marks?classId=${encodeURIComponent(selectedClassId)}${academicYear ? `&academicYear=${encodeURIComponent(academicYear)}` : ""}`;
+        Promise.all([
+            axios.get(`${API_BASE}/students/class/${encodeURIComponent(selectedClassId)}`),
+            axios.get(marksUrl),
+            axios.get(`${API_BASE}/subjects`),
+        ])
+            .then(([studentResponse, markResponse, subjectResponse]) => {
+                if (cancelled) return;
+                if (!studentResponse.data.success || !markResponse.data.success || !subjectResponse.data.success) {
+                    throw new Error("The class list data could not be loaded.");
+                }
+                setStudents(studentResponse.data.data.map((student: any) => ({
                     ...student,
                     id: String(student._id || student.id),
-                    classId: String(student.classId),
+                    classId: idOf(student.classId),
                     matricule: student.matricule || student.admissionNumber || "",
+                    sequenceScores: {},
+                })));
+                setMarks(markResponse.data.data.map((mark: any) => ({
+                    studentId: idOf(mark.studentId),
+                    subjectId: idOf(mark.subjectId),
+                    sequence: String(mark.sequence || ""),
+                    score: Number(mark.score),
+                    subjectName: String(
+                        typeof mark.subjectId === "object"
+                            ? mark.subjectId?.name || mark.subjectId?.subjectName || mark.subjectName || ""
+                            : mark.subjectName || "",
+                    ),
+                    academicYear: String(mark.academicYear || ""),
+                    academicyear: String(mark.academicyear || ""),
+                })));
+                setSubjects(subjectResponse.data.data.map((subject: any) => ({
+                    id: idOf(subject._id || subject.id),
+                    name: String(subject.name || subject.subjectName || "Subject"),
+                    code: subject.code ? String(subject.code) : undefined,
+                    classIds: Array.isArray(subject.classIds) ? subject.classIds.map(idOf) : [],
+                    classId: idOf(subject.classId) || undefined,
+                    teacherId: idOf(subject.teacherId) || undefined,
+                    teacherName: subject.teacherName ? String(subject.teacherName) : undefined,
+                    teacherIds: Array.isArray(subject.teacherIds) ? subject.teacherIds.map(idOf) : [],
                 })));
             })
             .catch((error: any) => {
                 if (cancelled) return;
-                console.error("Unable to load students", error);
-                toast.error(error.response?.data?.message || "Failed to load the students of this class");
+                console.error("Unable to load class list data", error);
+                toast.error(error.response?.data?.message || error.message || "Failed to load the class list data");
             })
             .finally(() => {
                 if (!cancelled) setClassDataLoading(false);
             });
 
         return () => { cancelled = true; };
-    }, [selectedClassId]);
+    }, [selectedClassId, academicYear]);
+
+    const availableSubjects = useMemo(() => {
+        const markedSubjectIds = new Set(marks.map((mark) => mark.subjectId).filter(Boolean));
+        const available = subjects.filter((subject) =>
+            subject.classIds.includes(selectedClassId) ||
+            subject.classId === selectedClassId ||
+            markedSubjectIds.has(subject.id),
+        );
+        const knownIds = new Set(available.map((subject) => subject.id));
+        const fromMarks: Subject[] = [];
+        for (const mark of marks) {
+            if (!mark.subjectId || knownIds.has(mark.subjectId)) continue;
+            knownIds.add(mark.subjectId);
+            fromMarks.push({
+                id: mark.subjectId,
+                name: mark.subjectName || `Subject ${mark.subjectId.slice(-6)}`,
+                classIds: [selectedClassId],
+            });
+        }
+        return [...available, ...fromMarks];
+    }, [marks, selectedClassId, subjects]);
+
+    useEffect(() => {
+        if (!availableSubjects.some((subject) => subject.id === selectedSubjectId)) {
+            setSelectedSubjectId(availableSubjects[0]?.id || "");
+        }
+    }, [availableSubjects, selectedSubjectId]);
+
+    const selectedSubject = availableSubjects.find((subject) => subject.id === selectedSubjectId) ?? null;
+    const subjectTeacher = selectedSubject
+        ? selectedSubject.teacherName || selectedSubject.teacherIds
+            ?.map((teacherId) => String(teacherId))
+            .filter(Boolean)
+            .join(", ") || ""
+        : "";
 
     const classStudents = useMemo(
         () => students
             .filter((student) => student.classId === selectedClassId)
+            .map((student) => ({
+                ...student,
+                sequenceScores: Object.fromEntries(SEQUENCES.map((sequence) => {
+                    const mark = marks.find((entry) =>
+                        entry.studentId === student.id &&
+                        entry.subjectId === selectedSubjectId &&
+                        entry.sequence === sequence &&
+                        (!academicYear || !entry.academicYear && !entry.academicyear ||
+                            (entry.academicYear || entry.academicyear) === academicYear),
+                    );
+                    return [sequence, mark && Number.isFinite(mark.score) ? mark.score : null];
+                })),
+            }))
             .sort((first, second) => first.fullName.localeCompare(second.fullName)),
-        [students, selectedClassId],
+        [academicYear, marks, selectedClassId, selectedSubjectId, students],
     );
 
-    const termConfig = TERMS.find((term) => term.label === selectedTerm) ?? TERMS[0];
     const boys = classStudents.filter((student) => student.gender === "male").length;
     const girls = classStudents.filter((student) => student.gender === "female").length;
     const totalPages = Math.max(1, Math.ceil(classStudents.length / ROWS_PER_PAGE));
     const fileBase = selectedClass
-        ? `${slugify(selectedClass.className)}-${slugify(selectedClass.department)}-${slugify(selectedTerm)}-class-list`
+        ? `${slugify(selectedClass.className)}-${slugify(selectedClass.department)}-annual-class-list`
         : "class-list";
 
-    const headers = ["N°", "Matricule", "Full Name", "Sex", ...termConfig.sequences.map((sequence) => `${sequence} /20`)];
+    const headers = ["N°", "Matricule", "Full Name", "Sex", ...SEQUENCES.map((sequence) => `${sequence} /20`)];
     const studentRow = (student: Student, index: number) => [
         index + 1,
         student.matricule || "",
         student.fullName,
         sexLabel(student.gender),
-        ...termConfig.sequences.map(() => ""),
+        ...SEQUENCES.map((sequence) => student.sequenceScores[sequence] ?? ""),
     ];
 
     const canExport = !loading && !classDataLoading && !!selectedClass;
@@ -313,8 +423,8 @@ export function ClassListGeneratorPage() {
                 container.style.cssText = `position:fixed;left:-9999px;top:0;width:${PAGE_W}px;height:${PAGE_H}px;background:#fff;z-index:-1;`;
                 container.innerHTML = buildPageHtml({
                     schoolClass: selectedClass,
-                    term: selectedTerm,
-                    sequences: termConfig.sequences,
+                    subject: selectedSubject?.name ?? "",
+                    sequences: SEQUENCES,
                     pageStudents: classStudents.slice(page * ROWS_PER_PAGE, (page + 1) * ROWS_PER_PAGE),
                     startIndex: page * ROWS_PER_PAGE,
                     pageNumber: page + 1,
@@ -361,9 +471,9 @@ export function ClassListGeneratorPage() {
             ["Class", selectedClass.className],
             ["Department", selectedClass.department],
             ["Academic Year", selectedClass.acedemicYear],
-            ["Term", selectedTerm],
-            ["Subject", ""],
-            ["Teacher", ""],
+            ["Sequences", "1st to 6th sequence"],
+            ["Subject", selectedSubject?.name ?? ""],
+            ["Teacher", subjectTeacher],
             [],
         ];
         const csv = [...metadata, headers, ...classStudents.map(studentRow)]
@@ -407,7 +517,7 @@ export function ClassListGeneratorPage() {
 
             worksheet.mergeCells(`A2:${lastColumn}2`);
             Object.assign(worksheet.getCell("A2"), {
-                value: `CLASS LIST · ${selectedTerm.toUpperCase()} · ${classLabel(selectedClass)} · ${selectedClass.acedemicYear}`,
+                value: `ANNUAL CLASS LIST · ${classLabel(selectedClass)} · ${selectedClass.acedemicYear}`,
                 fill: { type: "pattern", pattern: "solid", fgColor: { argb: "FFE8F5EC" } },
                 font: { bold: true, size: 12, color: { argb: greenDark } },
                 alignment: { vertical: "middle", horizontal: "center" },
@@ -415,8 +525,9 @@ export function ClassListGeneratorPage() {
             worksheet.getRow(2).height = 26;
 
             worksheet.getCell("A4").value = "SUBJECT:";
-            worksheet.getCell("D4").value = "";
+            worksheet.getCell("C4").value = selectedSubject?.name ?? "";
             worksheet.getCell("A5").value = "TEACHER:";
+            worksheet.getCell("C5").value = subjectTeacher;
             worksheet.getCell("A6").value = "DATE:";
             ["A4", "A5", "A6"].forEach((address) => {
                 worksheet.getCell(address).font = { bold: true, color: { argb: greenDark }, size: 10 };
@@ -468,7 +579,7 @@ export function ClassListGeneratorPage() {
                 <div>
                     <p className="mb-2 text-xs uppercase tracking-[0.25em] text-white/70">MANFESS · Academic records</p>
                     <h1 className="text-3xl font-black tracking-tight">Class list</h1>
-                    <p className="mt-1 text-sm text-white/80">Printable list for one class, with blank columns for teachers to write marks.</p>
+                    <p className="mt-1 text-sm text-white/80">One full-year register with all six sequences and recorded marks.</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                     <button
@@ -502,26 +613,27 @@ export function ClassListGeneratorPage() {
                 </div>
             </div>
 
-            <div className="grid gap-4 md:grid-cols-3">
+            <div className="grid gap-4 md:grid-cols-2">
                 <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
                     <div className="flex items-center justify-between">
-                        <span className="text-sm text-stone-500">Term</span>
+                        <span className="text-sm text-stone-500">Subject</span>
                         <FileSpreadsheet className="size-4 text-green-700" />
                     </div>
                     <div className="mt-3">
                         <select
-                            value={selectedTerm}
-                            onChange={(event) => setSelectedTerm(event.target.value as TermLabel)}
+                            value={selectedSubjectId}
+                            onChange={(event) => setSelectedSubjectId(event.target.value)}
                             className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2.5 text-sm font-medium outline-none focus:border-green-600"
                         >
-                            {TERMS.map((term) => (
-                                <option key={term.label} value={term.label}>{term.label}</option>
+                            {availableSubjects.length === 0 && <option value="">No subjects available</option>}
+                            {availableSubjects.map((subject) => (
+                                <option key={subject.id} value={subject.id}>{subject.code ? `${subject.code} · ` : ""}{subject.name}</option>
                             ))}
                         </select>
                     </div>
                 </div>
 
-                <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm md:col-span-2">
+                <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
                     <div className="flex items-center justify-between">
                         <span className="text-sm text-stone-500">Class</span>
                         <GraduationCap className="size-4 text-green-700" />
@@ -565,7 +677,7 @@ export function ClassListGeneratorPage() {
                         <div>
                             <h2 className="text-lg font-bold text-green-900">Class list preview</h2>
                             <p className="text-sm text-stone-500">
-                                {selectedClass ? `${classLabel(selectedClass)} • ${selectedTerm}` : "Choose a class"}
+                                {selectedClass ? `${classLabel(selectedClass)} • ${selectedSubject?.name ?? "Select a subject"} • ${selectedClass.acedemicYear || "Academic year"}` : "Choose a class"}
                                 {selectedClass && ` • ${totalPages} PDF page${totalPages > 1 ? "s" : ""}`}
                             </p>
                         </div>
@@ -584,14 +696,14 @@ export function ClassListGeneratorPage() {
                     </div>
                 ) : (
                     <div className="overflow-x-auto">
-                        <table className="w-full min-w-[640px] text-left text-sm">
+                        <table className="w-full min-w-[920px] text-left text-sm">
                             <thead className="bg-green-700 text-white">
                                 <tr>
                                     <th className="w-12 px-3 py-3 text-center font-semibold">N°</th>
                                     <th className="px-3 py-3 font-semibold">Matricule</th>
                                     <th className="px-3 py-3 font-semibold">Full name</th>
                                     <th className="px-3 py-3 text-center font-semibold">Sex</th>
-                                    {termConfig.sequences.map((sequence) => (
+                                    {SEQUENCES.map((sequence) => (
                                         <th key={sequence} className="border-l border-green-600 px-3 py-3 text-center font-semibold">{sequence} /20</th>
                                     ))}
                                 </tr>
@@ -603,8 +715,10 @@ export function ClassListGeneratorPage() {
                                         <td className="px-3 py-2.5 font-mono text-xs">{student.matricule || "—"}</td>
                                         <td className="px-3 py-2.5 font-semibold text-stone-900">{student.fullName}</td>
                                         <td className="px-3 py-2.5 text-center">{sexLabel(student.gender)}</td>
-                                        {termConfig.sequences.map((sequence) => (
-                                            <td key={sequence} className="border-l border-stone-200 px-3 py-2.5" />
+                                        {SEQUENCES.map((sequence) => (
+                                            <td key={sequence} className="border-l border-stone-200 px-3 py-2.5 text-center font-semibold">
+                                                {student.sequenceScores[sequence] ?? "—"}
+                                            </td>
                                         ))}
 
                                     </tr>

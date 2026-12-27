@@ -5,7 +5,7 @@ import axios from "axios";
 import { toast } from "sonner";
 import jsPDF from "jspdf";
 
-const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back.onrender.com/api";
+const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back-akyo.onrender.com/api";
 
 type AttendanceStatus = "present" | "absent" | "late" | "excused";
 

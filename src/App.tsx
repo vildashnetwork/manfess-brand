@@ -14,6 +14,7 @@ import { ReportCardsIndex } from "@/pages/ReportCards";
 import { ReportCard } from "@/pages/ReportCard";
 import { ReportCardsBulk } from "@/pages/ReportCardsBulk";
 import { FeesPage } from "@/pages/Fees";
+import { FinancePage } from "@/pages/Finance";
 import { SettingsPage } from "@/pages/Settings";
 import { PromotionPage } from "@/pages/Promotion";
 import { ClassListGeneratorPage } from "@/pages/ClassListGenerator";
@@ -43,6 +44,7 @@ export default function App() {
           <Route path="report-cards/:studentId" element={<ReportCard />} />
           <Route path="class-lists" element={<ClassListGeneratorPage />} />
           <Route path="fees" element={<FeesPage />} />
+          <Route path="finance" element={<FinancePage />} />
           <Route path="promotion" element={<PromotionPage />} />
           <Route path="settings" element={<SettingsPage />} />
         </Route>

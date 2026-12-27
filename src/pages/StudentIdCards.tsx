@@ -4,7 +4,7 @@ import { IdCard, LayoutTemplate, Printer, Search, SlidersHorizontal } from "luci
 import { toast } from "sonner";
 import { getStoredSchoolSection } from "@/lib/schoolSystem";
 
-const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back.onrender.com/api";
+const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back-akyo.onrender.com/api";
 
 type Student = {
     id: string;
@@ -213,6 +213,8 @@ export function StudentIdCardsPage() {
 
             for (const [index, card] of cardElements.entries()) {
                 const images = Array.from(card.querySelectorAll("img"));
+                const crestImage = card.querySelector<HTMLImageElement>('img[src="/manfess-school-crest.png"]');
+                if (crestImage) await crestImage.decode();
                 await Promise.all(images.map((image) => image.decode().catch(() => undefined)));
                 const canvas = await html2canvas(card, {
                     scale: 3,
@@ -441,21 +443,18 @@ export function StudentIdCardsPage() {
                                             }}
                                         >
                                             <div style={{ display: "flex", alignItems: "center", gap: "2.2mm" }}>
-                                                <div
+                                                <img
+                                                    src="/manfess-school-crest.png"
+                                                    alt="MANFESS school crest"
+                                                    crossOrigin="anonymous"
                                                     style={{
                                                         width: "7.2mm",
                                                         height: "7.2mm",
                                                         borderRadius: "1.7mm",
-                                                        background: "rgba(255,255,255,0.16)",
-                                                        border: "1px solid rgba(255,255,255,0.25)",
-                                                        display: "grid",
-                                                        placeItems: "center",
-                                                        fontWeight: 800,
-                                                        fontSize: "6px",
+                                                        background: "#fff",
+                                                        objectFit: "contain",
                                                     }}
-                                                >
-                                                    MFS
-                                                </div>
+                                                />
                                                 <div>
                                                     <div style={{ fontSize: "8px", fontWeight: 800, letterSpacing: "0.12em" }}>{SCHOOL_NAME}</div>
                                                     <div style={{ fontSize: "5.5px", letterSpacing: "0.18em", opacity: 0.8 }}>STUDENT ID</div>

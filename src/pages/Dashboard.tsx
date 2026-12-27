@@ -133,7 +133,7 @@ import { toast } from "sonner";
 import { currentUser } from "@/lib/auth";
 import { getStoredSchoolSection } from "@/lib/schoolSystem";
 
-const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back.onrender.com/api";
+const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back-akyo.onrender.com/api";
 
 interface DashboardSummary {
   totalStudents: number;

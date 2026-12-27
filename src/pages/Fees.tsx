@@ -7,7 +7,7 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { StudentDialog, getClassTotalFee, type Student, type Class } from "@/pages/Students";
 
-const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back.onrender.com/api";
+const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back-akyo.onrender.com/api";
 
 function getFeePlan(student: Student, schoolClass?: Class) {
   const tuitionFee = Number(student.tuitionFee ?? schoolClass?.tuitionFee ?? 0);

@@ -9,7 +9,7 @@ import { getClassReportSubjects, getClassSubjectTeacherNames } from "@/lib/repor
 import jsPDF from "jspdf";
 import html2canvas from "html2canvas-pro";
 
-const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back.onrender.com/api";
+const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back-akyo.onrender.com/api";
 
 interface Student {
   id: string;
@@ -211,6 +211,12 @@ function addReportCardToPage(pdf: jsPDF, canvas: HTMLCanvasElement) {
     imageHeight,
     undefined,
     "FAST"
+  );
+}
+
+async function waitForReportImages(container: ParentNode) {
+  await Promise.all(
+    Array.from(container.querySelectorAll("img"), (image) => image.decode()),
   );
 }
 
@@ -709,6 +715,7 @@ export function ReportCardsIndex() {
       });
 
       await new Promise(resolve => setTimeout(resolve, 500));
+      await waitForReportImages(container);
 
       const reportCard = container.firstElementChild;
       if (!(reportCard instanceof HTMLElement)) {
@@ -793,6 +800,7 @@ export function ReportCardsIndex() {
         });
 
         await new Promise(resolve => setTimeout(resolve, 300));
+        await waitForReportImages(container);
 
         const reportCard = container.firstElementChild;
         if (!(reportCard instanceof HTMLElement)) {
@@ -908,9 +916,7 @@ export function ReportCardsIndex() {
             Ministère des Enseignements Secondaires
           </div>
           <div style="display:flex;flex-direction:column;align-items:center;gap:3px;padding:0 6px;">
-            <div style="width:42px;height:42px;border-radius:50%;background:#15803D;border:3px solid #d2ad4b;display:flex;align-items:center;justify-content:center;margin-bottom:2px;color:#fff;font-size:11px;font-weight:900;">
-              MFS
-            </div>
+            <img src="/manfess-school-crest.png" alt="MANFESS school crest" crossOrigin="anonymous" style="width:46px;height:46px;object-fit:contain;border:2px solid #d2ad4b;border-radius:50%;background:#fff;margin-bottom:2px;" />
             <div style="font-size:12px;font-weight:900;color:#15803D;text-transform:uppercase;text-align:center;line-height:1.2;">MANDUM FAVOURED EVENING SECONDARY SCHOOL</div>
             <div style="font-size:8px;color:#000000;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;">MANFESS · “Education Is Light”</div>
            <div style="font-size:8px;color:#000000;font-weight:600;text-align:center;line-height:1.35;">

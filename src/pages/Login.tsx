@@ -3,9 +3,11 @@ import { Link, useNavigate } from "react-router-dom";
 import { GraduationCap, Shield, Wallet, BookOpen, UserRound, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import axios from "axios";
+import { SchoolLogo } from "@/components/SchoolLogo";
 
-const API_BASE = import.meta.env.VITE_API_URL
-//  ?? "https://manfess-back.onrender.com/api";
+const API_BASE =
+  import.meta.env.VITE_API_URL?.replace(/\/+$/, "") ??
+  "https://manfess-back-akyo.onrender.com/api";
 
 // Types
 interface User {
@@ -56,7 +58,7 @@ export function LoginPage() {
         username: username.trim()
       });
 
-      if (response.data.success) {
+      if (response.data?.success) {
         const user = response.data.data;
 
         // Store user data in localStorage
@@ -67,13 +69,17 @@ export function LoginPage() {
 
         // Redirect based on role
         const role = user.role;
-        if (role === "admin" || role === "super_admin" || role === "bursar") {
+        if (role === "bursar") {
+          navigate("/app/finance");
+        } else if (role === "admin" || role === "super_admin") {
           navigate("/app");
         } else if (role === "teacher") {
           navigate("/app/marks");
         } else {
           navigate("/app");
         }
+      } else {
+        toast.error(response.data?.message || "The MANFESS server returned an unexpected response.");
       }
     } catch (error: any) {
       console.error("Login error:", error);
@@ -81,7 +87,16 @@ export function LoginPage() {
       if (error.response) {
         const message = error.response.data?.message || "Login failed";
 
-        if (error.response.status === 401) {
+        if (error.response.status === 429) {
+          const retryAfter = error.response.headers?.["retry-after"];
+          toast.error(
+            retryAfter
+              ? `The server is busy. Please wait ${retryAfter} seconds and try again.`
+              : "The server is receiving too many requests. Please wait a moment and try again.",
+          );
+        } else if (error.response.status === 503) {
+          toast.error("The MANFESS server is unavailable or suspended. Contact the administrator to restore it or configure an active API URL.");
+        } else if (error.response.status === 401) {
           toast.error("Invalid username. Please check and try again.");
         } else if (error.response.status === 500) {
           toast.error("Server error. Please try again later.");
@@ -103,7 +118,7 @@ export function LoginPage() {
       <div className="hidden lg:flex bg-[#121212] text-white p-12 flex-col justify-between relative overflow-hidden">
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(21,93,170,0.25),transparent_60%)]" />
         <Link to="/" className="relative flex items-center gap-2">
-          <div className="size-10 bg-brand rounded-lg grid place-items-center"><GraduationCap className="size-5 text-white" /></div>
+          <SchoolLogo size={44} className="size-11 shrink-0 rounded-lg bg-white object-contain" />
           <span className="font-display text-xl font-bold tracking-tight uppercase">MANFESS EVENING SCHOOL</span>
         </Link>
         <div className="relative">
@@ -118,9 +133,12 @@ export function LoginPage() {
 
       <div className="flex items-center justify-center p-6 md:p-12">
         <form onSubmit={handleLogin} className="w-full max-w-md space-y-6">
-          <div>
-            <h1 className="font-display text-3xl font-extrabold tracking-tight">Sign in</h1>
-            <p className="text-sm text-black/60 mt-1">Enter your username to continue.</p>
+          <div className="flex items-center gap-3">
+            <SchoolLogo size={52} className="size-[52px] shrink-0 rounded-lg bg-white object-contain" />
+            <div>
+              <h1 className="font-display text-3xl font-extrabold tracking-tight">Sign in</h1>
+              <p className="text-sm text-black/60 mt-1">Enter your username to continue.</p>
+            </div>
           </div>
 
           {/* Role Selection - Optional, just for UI */}

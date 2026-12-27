@@ -14,7 +14,7 @@ import { getStoredSchoolSection } from "@/lib/schoolSystem";
 import { toast } from "sonner";
 import axios from "axios";
 
-const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back.onrender.com/api";
+const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back-akyo.onrender.com/api";
 
 
 
@@ -110,7 +110,7 @@ export function TeachersPage() {
   const fetchSubjects = async () => {
     try {
       const activeSection = getStoredSchoolSection();
-      const response = await axios.get(`${import.meta.env.VITE_API_URL ?? "https://manfess-back.onrender.com/api"}/subjects`, { params: { section: activeSection } });
+      const response = await axios.get(`${import.meta.env.VITE_API_URL ?? "https://manfess-back-akyo.onrender.com/api"}/subjects`, { params: { section: activeSection } });
       if (response.data.success) {
         const mappedSubjects = response.data.data.map((subj: any) => ({
           id: subj._id || subj.id,
@@ -132,7 +132,7 @@ export function TeachersPage() {
   const fetchClasses = async () => {
     try {
       const activeSection = getStoredSchoolSection();
-      const response = await axios.get(`${import.meta.env.VITE_API_URL ?? "https://manfess-back.onrender.com/api"}/classes`, { params: { section: activeSection } });
+      const response = await axios.get(`${import.meta.env.VITE_API_URL ?? "https://manfess-back-akyo.onrender.com/api"}/classes`, { params: { section: activeSection } });
       if (response.data.success) {
 
         console.log("📚 Raw classes from API:", response.data.data);

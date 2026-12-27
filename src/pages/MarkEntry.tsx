@@ -4,15 +4,15 @@ import { CompactPageLoader } from "@/components/CompactPageLoader";
 import { toast } from "sonner";
 import axios from "axios";
 import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
 import { currentUser } from "@/lib/auth";
 
-const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back.onrender.com/api";
+const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back-akyo.onrender.com/api";
 
 interface Student {
   id: string;
   fullName: string;
   admissionNumber?: string;
+  matricule?: string;
   gender: string;
   dob: string;
   classId: string;
@@ -278,6 +278,8 @@ export function MarkEntry() {
           ...student,
           id: String(student._id || student.id),
           classId: String(student.classId),
+          matricule: student.matricule || student.admissionNumber || "",
+          admissionNumber: student.admissionNumber || student.matricule || "",
         })));
       }
       if (marksRes.data.success) {
@@ -662,7 +664,7 @@ export function MarkEntry() {
     toast.success("Filled draft marks");
   };
 
-  const downloadMarksheet = () => {
+  const downloadMarksheet = async () => {
     if (!classId || !subjectId || classDataLoading || !loadedClassId) {
       toast.error("Wait for the selected class marks to finish loading.");
       return;
@@ -678,6 +680,8 @@ export function MarkEntry() {
     setGeneratingMarksheet(true);
     try {
       const teacherName = teacher?.name || user?.name || "—";
+      const teacherQualification = teacher?.qualification || "";
+      const teacherPhone = teacher?.phone || "";
       const termName = termSequence === 1
         ? "First Term"
         : termSequence === 3
@@ -687,92 +691,135 @@ export function MarkEntry() {
       const allClassStudents = students
         .filter((student) => student.classId === classId)
         .sort((a, b) => a.fullName.localeCompare(b.fullName));
-      const rows = allClassStudents.map((student, index) => {
-        const firstMark = scores[student.id] ?? "";
-        const secondMark = secondSequenceScores[student.id] ?? "";
-        const enteredMarks = [firstMark, secondMark]
-          .filter((score) => score.trim() !== "")
-          .map(Number);
-        const average = enteredMarks.length
-          ? (enteredMarks.reduce((sum, score) => sum + score, 0) / enteredMarks.length).toFixed(2)
-          : "—";
-        return [
-          String(index + 1),
-          student.fullName,
-          firstMark || "—",
-          secondMark || "—",
-          average,
-        ];
-      });
+      const escapeHtml = (value: unknown) => String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+      const rowsPerPage = 28;
+      const totalPages = Math.max(1, Math.ceil(allClassStudents.length / rowsPerPage));
+      const pageWidth = 800;
+      const pageHeight = 1131;
+      const green = "#15803D";
+      const greenDark = "#14532D";
+      const gold = "#d2ad4b";
+      const { default: html2canvas } = await import("html2canvas-pro");
 
       const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-      const pageWidth = doc.internal.pageSize.getWidth();
-      const margin = 14;
-      doc.setFillColor(21, 128, 61);
-      doc.rect(0, 0, pageWidth, 34, "F");
-      doc.setTextColor(255, 255, 255);
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(17);
-      doc.text("MANFESS", margin, 13);
-      doc.setFontSize(9);
-      doc.setFont("helvetica", "normal");
-      doc.text("MANDUM FAVOURED EVENING SECONDARY SCHOOL", margin, 19);
-      doc.setFontSize(8);
-      doc.text("TEACHER MARKSHEET", margin, 26);
-      doc.text(termName.toUpperCase(), pageWidth - margin, 26, { align: "right" });
 
-      doc.setTextColor(35, 55, 43);
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(11);
-      doc.text(`${selectedClass.className}${selectedClass.department ? ` · ${selectedClass.department}` : ""}`, margin, 44);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9);
-      doc.text(`Subject: ${selectedSubject.name}  |  Coefficient: ${selectedSubject.coefficient}`, margin, 51);
-      doc.text(`Teacher: ${teacherName}`, margin, 57);
-      const teacherDetails = [
-        teacher?.qualification ? `Qualification: ${teacher.qualification}` : "",
-        teacher?.phone ? `Contact: ${teacher.phone}` : "",
-      ].filter(Boolean).join("  |  ");
-      if (teacherDetails) doc.text(teacherDetails, margin, 63);
-      doc.text(`Academic year: ${selectedClass.acedemicYear || teacher?.acedemicYear || "—"}`, margin, teacherDetails ? 69 : 63);
-      doc.text(`Generated: ${new Date().toLocaleString()}`, pageWidth - margin, teacherDetails ? 69 : 63, { align: "right" });
+      for (let pageIndex = 0; pageIndex < totalPages; pageIndex++) {
+        const pageStudents = allClassStudents.slice(pageIndex * rowsPerPage, (pageIndex + 1) * rowsPerPage);
+        const rows = Array.from({ length: rowsPerPage }, (_, slot) => {
+          const student = pageStudents[slot];
+          if (!student) {
+            return `<tr><td style="height:26px;border:1px solid ${greenDark};"></td><td style="border:1px solid ${greenDark};"></td><td style="border:1px solid ${greenDark};"></td><td style="border:1px solid ${greenDark};"></td><td style="border:1px solid ${greenDark};"></td><td style="border:1px solid ${greenDark};"></td></tr>`;
+          }
+          const index = pageIndex * rowsPerPage + slot + 1;
+          const firstMark = scores[student.id] ?? "";
+          const secondMark = secondSequenceScores[student.id] ?? "";
+          const sex = /^m/i.test(student.gender) ? "M" : /^f/i.test(student.gender) ? "F" : "";
+          return `
+            <tr style="background:${slot % 2 === 1 ? "#F6FBF7" : "#ffffff"};">
+              <td style="height:26px;border:1px solid ${greenDark};padding:0 6px;text-align:center;font-weight:700;font-size:10px;">${index}</td>
+              <td style="border:1px solid ${greenDark};padding:0 6px;font-family:monospace;font-size:9.5px;">${escapeHtml(student.matricule || student.admissionNumber || "")}</td>
+              <td style="border:1px solid ${greenDark};padding:0 6px;font-weight:700;font-size:10.5px;">${escapeHtml(student.fullName)}</td>
+              <td style="border:1px solid ${greenDark};padding:0 6px;text-align:center;font-size:10.5px;">${sex}</td>
+              <td style="border:1px solid ${greenDark};padding:0 6px;text-align:center;font-weight:700;font-size:11px;">${escapeHtml(firstMark)}</td>
+              <td style="border:1px solid ${greenDark};padding:0 6px;text-align:center;font-weight:700;font-size:11px;">${escapeHtml(secondMark)}</td>
+            </tr>`;
+        }).join("");
 
-      autoTable(doc, {
-        startY: teacherDetails ? 76 : 70,
-        head: [["S/N", "Student Name", sequenceLabels[0], sequenceLabels[1], "Term Average"]],
-        body: rows,
-        theme: "grid",
-        margin: { left: margin, right: margin },
-        headStyles: {
-          fillColor: [21, 128, 61],
-          textColor: [255, 255, 255],
-          fontStyle: "bold",
-          halign: "center",
-        },
-        alternateRowStyles: { fillColor: [242, 249, 244] },
-        styles: {
-          font: "helvetica",
-          fontSize: 9,
-          cellPadding: 3,
-          lineColor: [210, 222, 214],
-          lineWidth: 0.2,
-          textColor: [35, 55, 43],
-        },
-        columnStyles: {
-          0: { cellWidth: 13, halign: "center" },
-          1: { cellWidth: "auto" },
-          2: { cellWidth: 25, halign: "center" },
-          3: { cellWidth: 25, halign: "center" },
-          4: { cellWidth: 27, halign: "center" },
-        },
-        didDrawPage: () => {
-          const pageHeight = doc.internal.pageSize.getHeight();
-          doc.setFontSize(8);
-          doc.setTextColor(110, 125, 115);
-          doc.text("MANFESS · Teacher Marksheet", margin, pageHeight - 8);
-          doc.text(`Page ${doc.getNumberOfPages()}`, pageWidth - margin, pageHeight - 8, { align: "right" });
-        },
-      });
+        const container = document.createElement("div");
+        container.style.cssText = `position:fixed;left:-9999px;top:0;width:${pageWidth}px;height:${pageHeight}px;overflow:hidden;background:#fff;z-index:-1;`;
+        container.innerHTML = `
+          <div style="box-sizing:border-box;width:${pageWidth}px;height:${pageHeight}px;display:flex;flex-direction:column;overflow:hidden;font-family:'Segoe UI',Arial,sans-serif;color:#14352A;background:#fff;border:1px solid #BFE0CA;border-top:8px solid ${green};">
+            <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:center;padding:12px 16px;border-bottom:3px solid ${gold};font-size:8.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;">
+              <div style="text-align:left;line-height:1.5;color:${green};">
+                République du Cameroun<br/>
+                <span style="font-weight:600;font-style:italic;text-transform:none;color:#6b756d;">Paix — Travail — Patrie</span><br/>
+                Ministère des Enseignements Secondaires
+              </div>
+              <div style="display:flex;flex-direction:column;align-items:center;gap:3px;max-width:250px;">
+                <img src="/manfess-school-crest.png" alt="MANFESS school crest" style="width:46px;height:46px;object-fit:contain;border:2px solid ${gold};border-radius:50%;background:#fff;" />
+                <div style="font-size:10.5px;font-weight:900;color:${green};text-transform:none;text-align:center;line-height:1.25;">MANDUM FAVOURED EVENING SECONDARY SCHOOL (MANFESS)</div>
+              </div>
+              <div style="text-align:right;line-height:1.5;color:${green};">
+                Republic of Cameroon<br/>
+                <span style="font-weight:600;font-style:italic;text-transform:none;color:#6b756d;">Peace — Work — Fatherland</span><br/>
+                Ministry of Secondary Education
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;justify-content:space-between;margin:12px 16px 8px;padding:8px 14px;background:#E8F5EC;border-left:5px solid ${green};">
+              <div style="font-size:16px;font-weight:800;color:${green};text-transform:uppercase;">Teacher Marksheet · ${escapeHtml(termName)}</div>
+              <div style="text-align:right;font-size:9.5px;font-weight:700;color:#52665a;">ACADEMIC YEAR<br/><span style="font-size:12.5px;color:#183328;">${escapeHtml(selectedClass.acedemicYear || teacher?.acedemicYear || "—")}</span></div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px 18px;margin:0 16px 8px;font-size:10.5px;">
+              <div><b style="color:#718076;">CLASS</b><br/><span style="font-weight:700;color:#183328;">${escapeHtml(selectedClass.className)}</span></div>
+              <div><b style="color:#718076;">DEPARTMENT</b><br/><span style="font-weight:700;color:#183328;">${escapeHtml(selectedClass.department || "—")}</span></div>
+              <div><b style="color:#718076;">SUBJECT</b><br/><span style="font-weight:700;color:#183328;">${escapeHtml(selectedSubject.name)}</span></div>
+              <div><b style="color:#718076;">TERM TYPE</b><br/><span style="font-weight:700;color:#183328;">${escapeHtml(termName)}</span></div>
+              <div><b style="color:#718076;">ENROLLED STUDENTS</b><br/><span style="font-weight:700;color:#183328;">${allClassStudents.length}</span></div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:18px;margin:2px 16px 10px;">
+              <div style="display:flex;align-items:flex-end;gap:6px;"><span style="font-size:9.5px;font-weight:700;color:${greenDark};white-space:nowrap;text-transform:uppercase;">Subject</span><span style="flex:1;border-bottom:1px dotted #333;height:14px;"></span></div>
+              <div style="display:flex;align-items:flex-end;gap:6px;"><span style="font-size:9.5px;font-weight:700;color:${greenDark};white-space:nowrap;text-transform:uppercase;">Teacher</span><span style="flex:1;border-bottom:1px dotted #333;height:14px;"></span></div>
+              <div style="display:flex;align-items:flex-end;gap:6px;"><span style="font-size:9.5px;font-weight:700;color:${greenDark};white-space:nowrap;text-transform:uppercase;">Date</span><span style="flex:1;border-bottom:1px dotted #333;height:14px;"></span></div>
+            </div>
+
+            <div style="margin:0 16px;">
+              <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
+                <colgroup>
+                  <col style="width:6%;"/><col style="width:16%;"/><col style="width:38%;"/><col style="width:6%;"/><col style="width:17%;"/><col style="width:17%;"/>
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th style="border:1px solid ${greenDark};padding:6px 4px;font-size:10px;font-weight:700;text-align:center;background:${green};color:#fff;">N°</th>
+                    <th style="border:1px solid ${greenDark};padding:6px 4px;font-size:10px;font-weight:700;text-align:center;background:${green};color:#fff;">Matricule</th>
+                    <th style="border:1px solid ${greenDark};padding:6px 4px;font-size:10px;font-weight:700;text-align:left;background:${green};color:#fff;">Full name</th>
+                    <th style="border:1px solid ${greenDark};padding:6px 4px;font-size:10px;font-weight:700;text-align:center;background:${green};color:#fff;">Sex</th>
+                    <th style="border:1px solid ${greenDark};padding:6px 4px;font-size:10px;font-weight:700;text-align:center;background:${green};color:#fff;">${escapeHtml(sequenceLabels[0])}<br/><span style="font-size:8.5px;font-weight:500;">/20</span></th>
+                    <th style="border:1px solid ${greenDark};padding:6px 4px;font-size:10px;font-weight:700;text-align:center;background:${green};color:#fff;">${escapeHtml(sequenceLabels[1])}<br/><span style="font-size:8.5px;font-weight:500;">/20</span></th>
+                  </tr>
+                </thead>
+                <tbody>${rows}</tbody>
+              </table>
+            </div>
+
+            <div style="margin-top:auto;padding:0 16px 10px;">
+              <div style="margin-bottom:7px;font-size:9.5px;color:#52665a;">
+                <b>Teacher:</b> ${escapeHtml(teacherName)}${teacherQualification ? ` · ${escapeHtml(teacherQualification)}` : ""}${teacherPhone ? ` · ${escapeHtml(teacherPhone)}` : ""}
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:24px;text-align:center;font-size:10px;margin-bottom:8px;">
+                <div><div style="height:22px;border-bottom:1px dashed #000;"></div><div style="margin-top:3px;font-weight:600;">Subject Teacher</div></div>
+                <div><div style="height:22px;border-bottom:1px dashed #000;"></div><div style="margin-top:3px;font-weight:600;">Class Master</div></div>
+                <div><div style="height:22px;border-bottom:1px dashed #000;"></div><div style="margin-top:3px;font-weight:600;">Principal</div></div>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid ${greenDark};padding-top:5px;font-size:8.5px;font-weight:700;">
+                <span>MANFESS · ${escapeHtml(selectedClass.className)} · Printed ${new Date().toLocaleDateString()}</span>
+                <span>Page ${pageIndex + 1} / ${totalPages}</span>
+              </div>
+            </div>
+          </div>`;
+        document.body.appendChild(container);
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 60));
+          const canvas = await html2canvas(container, {
+            scale: 2,
+            useCORS: true,
+            backgroundColor: "#ffffff",
+            logging: false,
+            width: pageWidth,
+            height: pageHeight,
+          });
+          if (pageIndex > 0) doc.addPage();
+          doc.addImage(canvas.toDataURL("image/jpeg", 0.95), "JPEG", 0, 0, 210, 297);
+        } finally {
+          document.body.removeChild(container);
+        }
+      }
 
       const safeClass = selectedClass.className.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "");
       const safeSubject = selectedSubject.name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "");

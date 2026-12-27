@@ -1,0 +1,46 @@
+{
+  "expo": {
+    "name": "MANFESS Evening School",
+    "slug": "manfess-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "scheme": "manfess",
+    "icon": "./assets/manfess-school-crest.png",
+    "splash": {
+      "image": "./assets/manfess-school-crest.png",
+      "imageWidth": 180,
+      "resizeMode": "contain",
+      "backgroundColor": "#F7F7F4"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "cm.manfess.eveningschool"
+    },
+    "android": {
+      "package": "cm.manfess.eveningschool",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/manfess-school-crest.png",
+        "backgroundColor": "#FFFFFF"
+      },
+      "edgeToEdgeEnabled": true
+    },
+    "web": {
+      "favicon": "./assets/manfess-school-crest.png"
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-status-bar",
+      "expo-sharing",
+      "expo-asset",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow MANFESS to select and display student photos.",
+          "cameraPermission": "Allow MANFESS to take student photos.",
+          "microphonePermission": false
+        }
+      ]
+    ]
+  }
+}

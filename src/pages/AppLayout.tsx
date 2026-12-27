@@ -3,10 +3,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   LayoutDashboard, Users, GraduationCap, BookOpen, ClipboardEdit,
   FileText, Wallet, Settings, LogOut, Menu, X, Bell, ArrowUpRight,
-  Calendar, DollarSign, Download, IdCard,
+  Calendar, DollarSign, Download, IdCard, ChartNoAxesCombined,
 } from "lucide-react";
 import { currentUser, logout } from "@/lib/auth";
 import { useLanguage } from "@/lib/language";
+import { SchoolLogo } from "@/components/SchoolLogo";
 import type { User, Role } from "@/lib/types";
 
 type NavItem = {
@@ -33,6 +34,7 @@ const NAV: NavItem[] = [
   { to: "/app/class-lists", label: "Class Lists", icon: Download, roles: ["super_admin", "admin", "bursar"] },
   { to: "/app/promotion", label: "Promotion", icon: ArrowUpRight, roles: ["super_admin", "admin"] },
   { to: "/app/fees", label: "Fees & Finance", icon: Wallet, roles: ["super_admin", "admin", "bursar"] },
+  { to: "/app/finance", label: "Expenses & Cash Flow", icon: ChartNoAxesCombined, roles: ["bursar"] },
   { to: "/app/teacher-salaries", label: "Teacher Salaries", icon: DollarSign, roles: ["super_admin", "admin", "bursar"] },
   { to: "/app/timetable", label: "Timetable", icon: Calendar, roles: ["super_admin", "admin"] },
   { to: "/app/settings", label: "School Settings", icon: Settings, roles: ["super_admin", "admin"] },
@@ -123,9 +125,7 @@ export function AppLayout() {
         className={`fixed inset-y-0 left-0 z-50 flex h-[100dvh] max-h-[100dvh] w-[min(20rem,calc(100vw-1.25rem))] flex-col bg-[#121212] text-white shadow-2xl transition-[transform,visibility] duration-300 ease-out lg:sticky lg:top-0 lg:z-40 lg:h-screen lg:w-64 lg:max-h-none lg:translate-x-0 lg:shadow-none ${open ? "visible translate-x-0" : "invisible -translate-x-full lg:visible"}`}
       >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/5 px-4 py-4 sm:p-6">
-          <div className="size-9 bg-brand rounded-lg grid place-items-center">
-            <GraduationCap className="size-4 text-white" />
-          </div>
+          <SchoolLogo size={40} className="size-10 shrink-0 rounded-lg bg-white object-contain" />
           <div className="min-w-0 flex-1">
             <div className="truncate font-display font-bold uppercase tracking-tight">MANFESS EVENING SCHOOL</div>
             <div className="truncate text-[10px] text-white/40 uppercase tracking-widest">{t("SCHOOL PORTAL")}</div>
@@ -191,6 +191,7 @@ export function AppLayout() {
             >
               <Menu className="size-5" />
             </button>
+            <SchoolLogo size={36} className="size-9 shrink-0 rounded-md bg-white object-contain" />
             <div className="min-w-0">
               <div className="truncate text-[10px] font-medium text-black/45 sm:text-xs">MANFESS EVENING SCHOOL · {t("School Portal")}</div>
               <div className="truncate text-sm font-semibold">{getPageTitle(pathname)}</div>
@@ -227,6 +228,7 @@ function getPageTitle(p: string) {
   if (p.startsWith("/app/class-lists")) return "Class Lists";
   if (p.startsWith("/app/promotion")) return "Promotion";
   if (p.startsWith("/app/fees")) return "Fees & Finance";
+  if (p.startsWith("/app/finance")) return "Expenses & Cash Flow";
   if (p.startsWith("/app/settings")) return "School Settings";
   return "MANFESS EVENING SCHOOL";
 }

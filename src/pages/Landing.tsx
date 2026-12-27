@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
-import { GraduationCap, CheckCircle2 } from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
+import { SchoolLogo } from "@/components/SchoolLogo";
 import { useEffect } from "react"
 export function Landing() {
 
@@ -15,9 +16,7 @@ export function Landing() {
     <div className="min-h-screen bg-white font-sans text-[#121212]">
       <nav className="flex items-center justify-between px-6 md:px-8 py-6 max-w-7xl mx-auto">
         <Link to="/" className="flex items-center gap-2">
-          <div className="size-10 bg-brand rounded-lg flex items-center justify-center">
-            <GraduationCap className="size-5 text-white" />
-          </div>
+          <SchoolLogo size={44} className="size-11 shrink-0 rounded-lg bg-white object-contain" />
           <span className="font-display text-xl font-bold tracking-tight uppercase">MANFESS EVENING SCHOOL</span>
         </Link>
         <Link to="/login" className="bg-brand text-white px-5 py-2.5 rounded-full font-semibold hover:bg-brand/90 transition-colors">Sign In</Link>
@@ -73,7 +72,10 @@ export function Landing() {
 
       <footer className="bg-[#121212] text-white/40 py-10">
         <div className="max-w-7xl mx-auto px-8 flex justify-between items-center">
-          <span className="text-white font-display font-bold tracking-tight uppercase">MANFESS EVENING SCHOOL</span>
+          <div className="flex items-center gap-3">
+            <SchoolLogo size={40} className="size-10 rounded-md bg-white object-contain" />
+            <span className="text-white font-display font-bold tracking-tight uppercase">MANFESS EVENING SCHOOL</span>
+          </div>
           <p className="text-sm">© 2026 MANFESS EVENING SCHOOL</p>
         </div>
       </footer>

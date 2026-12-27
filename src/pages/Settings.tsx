@@ -5,7 +5,7 @@ import { CompactPageLoader } from "@/components/CompactPageLoader";
 import { useLanguage } from "@/lib/language";
 import axios from "axios";
 
-const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back.onrender.com/api";
+const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back-akyo.onrender.com/api";
 
 type SchoolSettingsForm = {
   academicYear: string;

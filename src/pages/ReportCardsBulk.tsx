@@ -8,7 +8,7 @@ import { exportElementsToPdf } from "@/lib/pdf-export";
 import { getStoredSchoolSection } from "@/lib/schoolSystem";
 import { getClassReportSubjects, getClassSubjectTeacherNames } from "@/lib/report-card-subjects";
 
-const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back.onrender.com/api";
+const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back-akyo.onrender.com/api";
 
 // Term definitions for Cameroon school system
 const TERMS = [
