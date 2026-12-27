@@ -1,11 +1,13 @@
 import { useState, useEffect, useMemo } from "react";
 import { toast } from "sonner";
-import { Shield, Database, Plus, Pencil, Trash2, Search, X, Users, UserCog, Loader2, Save, CalendarClock, DollarSign } from "lucide-react";
+import { Shield, Database, Plus, Pencil, Trash2, Search, X, Users, UserCog, Loader2, Save, CalendarClock, DollarSign, Mail } from "lucide-react";
 import { CompactPageLoader } from "@/components/CompactPageLoader";
 import { useLanguage } from "@/lib/language";
+import { getAuthToken } from "@/lib/auth";
 import axios from "axios";
 
 const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back-akyo.onrender.com/api";
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 type SchoolSettingsForm = {
   academicYear: string;
@@ -52,6 +54,7 @@ interface User {
   name: string;
   username: string;
   phone: string;
+  email?: string;
   role: "teacher" | "admin" | "bursar";
   qualification?: string;
   subjectIds?: string[];
@@ -67,6 +70,7 @@ export function SettingsPage() {
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<User | null>(null);
+  const [editingEmail, setEditingEmail] = useState<User | null>(null);
   const [showNew, setShowNew] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [roleFilter, setRoleFilter] = useState<string>("all");
@@ -93,11 +97,31 @@ export function SettingsPage() {
       setLoading(true);
       const response = await axios.get(`${API_BASE}/users`, { params: { section } });
       if (response.data.success) {
+        const emailById = new Map<string, string>();
+        const token = getAuthToken();
+        if (token) {
+          try {
+            const emailResponse = await axios.get(`${API_BASE}/auth/staff-emails`, {
+              params: { section },
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            if (emailResponse.data.success && Array.isArray(emailResponse.data.data)) {
+              for (const staff of emailResponse.data.data) {
+                if (staff && typeof staff.id === "string") {
+                  emailById.set(staff.id, typeof staff.email === "string" ? staff.email : "");
+                }
+              }
+            }
+          } catch (error: any) {
+            toast.error(error.response?.data?.message || t("Could not load staff email addresses"));
+          }
+        }
         const mappedUsers = response.data.data.map((user: any) => ({
           id: user._id,
           name: user.name,
           username: user.username,
           phone: user.phone,
+          email: emailById.get(user._id) || "",
           role: user.role || "teacher",
           qualification: user.qualification || "",
           subjectIds: user.subjectIds || [],
@@ -214,7 +238,7 @@ export function SettingsPage() {
   const filteredUsers = useMemo(() => {
     return users.filter((user) => {
       // Search filter
-      if (searchTerm && !`${user.name} ${user.username} ${user.phone}`.toLowerCase().includes(searchTerm.toLowerCase())) {
+      if (searchTerm && !`${user.name} ${user.username} ${user.phone} ${user.email ?? ""}`.toLowerCase().includes(searchTerm.toLowerCase())) {
         return false;
       }
       // Role filter
@@ -265,6 +289,24 @@ export function SettingsPage() {
       }
       return false;
     }
+  };
+
+  const updateStaffEmail = async (id: string, email: string) => {
+    const token = getAuthToken();
+    if (!token) {
+      throw new Error(t("Sign in as an administrator to change staff emails."));
+    }
+    const response = await axios.patch(
+      `${API_BASE}/auth/users/${encodeURIComponent(id)}/email`,
+      { email },
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    if (!response.data.success) {
+      throw new Error(response.data.message || t("Could not update staff email"));
+    }
+    const savedEmail = String(response.data.data?.email || "");
+    setUsers((current) => current.map((user) => user.id === id ? { ...user, email: savedEmail } : user));
+    toast.success(t("Staff email updated"));
   };
 
   // Delete user
@@ -540,6 +582,7 @@ export function SettingsPage() {
                     <th className="px-5 py-3">{t("Name")}</th>
                     <th className="px-5 py-3">{t("Username")}</th>
                     <th className="px-5 py-3">{t("Phone")}</th>
+                    <th className="px-5 py-3">{t("Email")}</th>
                     <th className="px-5 py-3">{t("Role")}</th>
                     <th className="px-5 py-3">{t("Academic Year")}</th>
                     <th className="px-5 py-3 text-right">{t("Actions")}</th>
@@ -548,7 +591,7 @@ export function SettingsPage() {
                 <tbody className="divide-y divide-stone-100">
                   {filteredUsers.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="text-center py-12 text-black/40">
+                      <td colSpan={7} className="text-center py-12 text-black/40">
                         {t("No users found matching your filters.")}
                       </td>
                     </tr>
@@ -558,6 +601,7 @@ export function SettingsPage() {
                         <td className="px-5 py-3 font-semibold">{user.name}</td>
                         <td className="px-5 py-3 text-sm">{user.username}</td>
                         <td className="px-5 py-3 text-sm">{user.phone}</td>
+                        <td className="px-5 py-3 text-sm">{user.email || <span className="text-black/35">{t("Not set")}</span>}</td>
                         <td className="px-5 py-3">
                           <span className={`text-xs px-2 py-1 rounded-full font-bold ${getRoleBadge(user.role)}`}>
                             {t(user.role)}
@@ -566,6 +610,16 @@ export function SettingsPage() {
                         <td className="px-5 py-3 text-sm">{user.acedemicYear}</td>
                         <td className="px-5 py-3 text-right">
                           <div className="flex justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setEditingEmail(user)}
+                              disabled={!getAuthToken()}
+                              aria-label={`${t("Change email for")} ${user.name}`}
+                              title={t("Change email")}
+                              className="size-8 grid place-items-center rounded-lg hover:bg-emerald-50 text-emerald-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              <Mail className="size-3.5" />
+                            </button>
                             <button
                               onClick={() => setEditing(user)}
                               className="size-8 grid place-items-center rounded-lg hover:bg-stone-100 text-black/60 transition-colors"
@@ -603,6 +657,16 @@ export function SettingsPage() {
       )}
 
       {/* User Dialog */}
+      {activeTab === "users" && editingEmail && (
+        <StaffEmailDialog
+          user={editingEmail}
+          onSave={async (email) => {
+            await updateStaffEmail(editingEmail.id, email);
+            setEditingEmail(null);
+          }}
+          onCancel={() => setEditingEmail(null)}
+        />
+      )}
       {activeTab === "users" && (editing || showNew) && (
         <UserDialog
           initial={editing ?? {
@@ -620,6 +684,90 @@ export function SettingsPage() {
           onCancel={() => { setEditing(null); setShowNew(false); }}
         />
       )}
+    </div>
+  );
+}
+
+function StaffEmailDialog({
+  user,
+  onSave,
+  onCancel,
+}: {
+  user: User;
+  onSave: (email: string) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const { t } = useLanguage();
+  const [email, setEmail] = useState(user.email ?? "");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const submit = async () => {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (normalizedEmail && (normalizedEmail.length > 254 || !EMAIL_PATTERN.test(normalizedEmail))) {
+      setError(t("Enter a valid email address."));
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await onSave(normalizedEmail);
+    } catch (saveError) {
+      const message = axios.isAxiosError<{ message?: string }>(saveError)
+        ? saveError.response?.data?.message || saveError.message
+        : saveError instanceof Error
+          ? saveError.message
+          : t("Could not update staff email");
+      setError(message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 grid place-items-center p-4" onClick={onCancel}>
+      <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+        <h3 className="font-display font-bold text-xl mb-1">{t("Change staff email")}</h3>
+        <p className="text-sm font-semibold text-black/75 mb-4">{user.name}</p>
+        <label className="block text-[10px] uppercase tracking-widest font-bold text-black/50 mb-1">
+          {t("Email address")}
+        </label>
+        <input
+          autoComplete="email"
+          autoFocus
+          type="email"
+          value={email}
+          onChange={(event) => {
+            setEmail(event.target.value);
+            setError("");
+          }}
+          className="w-full px-3 py-2.5 rounded-lg border border-stone-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-brand"
+          placeholder="name@example.com"
+        />
+        <p className="mt-3 text-xs leading-5 text-black/55">
+          {t("Directly changing this value removes the previous Google link. Emails entered here are not verified by Google.")}
+        </p>
+        {error && <p role="alert" className="mt-3 text-xs text-red-600">{error}</p>}
+        <div className="flex justify-end gap-2 mt-6">
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={saving}
+            className="px-4 py-2.5 rounded-xl border border-stone-200 text-sm font-semibold hover:bg-stone-50 disabled:opacity-50"
+          >
+            {t("Cancel")}
+          </button>
+          <button
+            type="button"
+            onClick={() => void submit()}
+            disabled={saving}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-brand text-white text-sm font-semibold hover:bg-brand/90 disabled:opacity-50"
+          >
+            {saving && <Loader2 className="size-4 animate-spin" />}
+            {saving ? t("Saving...") : t("Save email")}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

@@ -10,7 +10,7 @@ export type RecordItem = Record<string, unknown>;
 export type InputField = {
   key: string;
   label: string;
-  keyboard?: "default" | "numeric" | "phone-pad";
+  keyboard?: "default" | "numeric" | "phone-pad" | "email-address";
   multiline?: boolean;
   required?: boolean;
   image?: boolean;
@@ -30,6 +30,7 @@ export type FormReviewItem = { label: string; value: string };
 
 export type EditForm = {
   title: string;
+  description?: string;
   fields: InputField[];
   initial?: Record<string, unknown>;
   steps?: FormStep[];
@@ -515,6 +516,7 @@ export function FormSheet({
             <View style={styles.sheetHeadingCopy}>
               <Text style={styles.sheetEyebrow}>MANFESS STUDENT RECORD</Text>
               <Text style={styles.sheetTitle}>{form.title}</Text>
+              {form.description ? <Text style={styles.fieldHelp}>{form.description}</Text> : null}
             </View>
             <Pressable onPress={onClose} style={styles.closeButton}>
               <MaterialCommunityIcons name="close" size={21} color={COLORS.muted} />

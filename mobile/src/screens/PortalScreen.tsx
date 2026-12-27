@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -10,6 +9,7 @@ import {
   View,
 } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import * as ExpoLinking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 import { apiGet, apiPost, signIn } from "../api";
 import { MarkEntryScreen } from "./MarkEntryScreen";
@@ -46,7 +46,7 @@ interface NavigationItem {
 
 const EVERYONE: Role[] = ["super_admin", "admin", "teacher", "bursar", "parent"];
 const STAFF_ROLES: Role[] = ["super_admin", "admin", "teacher", "bursar"];
-const GOOGLE_RETURN_URL = "manfess://google-email-linked";
+const GOOGLE_RETURN_URL = ExpoLinking.createURL("google-email-linked");
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -203,7 +203,7 @@ export function PortalScreen({
     try {
       const { authorizationUrl } = await apiPost<{ authorizationUrl: string }>(
         "/auth/google/link/start",
-        {},
+        { returnUrl: GOOGLE_RETURN_URL },
       );
       if (!authorizationUrl) {
         throw new Error("The MANFESS server did not provide a Google sign-in link.");

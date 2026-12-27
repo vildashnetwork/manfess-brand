@@ -31,6 +31,7 @@ import {
 const SCHOOL_SECTION = "englophone";
 const SCHOOL_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ROLE_OPTIONS = [
   { label: "Teacher", value: "teacher" },
   { label: "Admin", value: "admin" },
@@ -115,6 +116,9 @@ export function SettingsScreen() {
   const [actionError, setActionError] = useState("");
   const [actionMessage, setActionMessage] = useState("");
   const [settingsRefresh, setSettingsRefresh] = useState(0);
+  const [emailRefresh, setEmailRefresh] = useState(0);
+  const [emailError, setEmailError] = useState("");
+  const [userEmails, setUserEmails] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let active = true;
@@ -147,6 +151,28 @@ export function SettingsScreen() {
   }, [settingsRefresh]);
 
   useEffect(() => {
+    let active = true;
+    setEmailError("");
+    apiGet<unknown>(`/auth/staff-emails?section=${SCHOOL_SECTION}`)
+      .then((data) => {
+        if (!Array.isArray(data)) throw new Error("The server returned an invalid staff email list.");
+        const nextEmails: Record<string, string> = {};
+        for (const item of data) {
+          if (!objectRecord(item)) continue;
+          const id = String(item.id ?? "");
+          if (id) nextEmails[id] = String(item.email ?? "");
+        }
+        if (active) setUserEmails(nextEmails);
+      })
+      .catch((error: unknown) => {
+        if (active) setEmailError(errorMessage(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [emailRefresh]);
+
+  useEffect(() => {
     setClassRates(Object.fromEntries(classes.items.map((schoolClass) => [
       recordId(schoolClass),
       String(amount(schoolClass.ratePerPeriod ?? cycleDefault(schoolClass))),
@@ -168,14 +194,15 @@ export function SettingsScreen() {
     return users.items.filter((user) => {
       if (roleFilter !== "all" && userRole(user) !== roleFilter) return false;
       if (!query) return true;
-      return `${userFullName(user)} ${String(user.username ?? "")} ${String(user.phone ?? "")}`
+      return `${userFullName(user)} ${String(user.username ?? "")} ${String(user.phone ?? "")} ${userEmails[recordId(user)] ?? ""}`
         .toLowerCase()
         .includes(query);
     });
-  }, [users.items, roleFilter, search]);
+  }, [users.items, roleFilter, search, userEmails]);
 
   const refresh = () => {
     setSettingsRefresh((current) => current + 1);
+    setEmailRefresh((current) => current + 1);
     users.refresh();
     classes.refresh();
   };
@@ -342,6 +369,34 @@ export function SettingsScreen() {
     });
   };
 
+  const openEmailForm = (user: RecordItem) => {
+    const id = recordId(user);
+    if (!id) {
+      setActionError("This user is missing a record ID, so the email cannot be changed.");
+      return;
+    }
+    setActionError("");
+    setActionMessage("");
+    setForm({
+      title: "Change staff email",
+      description: "Direct changes remove the previous Google link. Emails entered here are not verified by Google.",
+      fields: [{ key: "email", label: "Email address", keyboard: "email-address" }],
+      initial: { email: userEmails[id] ?? "" },
+      onSave: async (data) => {
+        const email = String(data.email ?? "").trim().toLowerCase();
+        if (email && (email.length > 254 || !EMAIL_PATTERN.test(email))) {
+          throw new Error("Enter a valid email address.");
+        }
+        const result = await apiPatch<{ id: string; email: string }>(
+          `/auth/users/${encodeURIComponent(id)}/email`,
+          { email },
+        );
+        setUserEmails((current) => ({ ...current, [id]: result.email }));
+        setActionMessage(email ? "Staff email updated." : "Staff email removed.");
+      },
+    });
+  };
+
   const deleteUser = async (user: RecordItem) => {
     const id = recordId(user);
     if (!id) {
@@ -376,6 +431,7 @@ export function SettingsScreen() {
   const relevantError = [
     settingsError,
     activeTab === "users" ? users.error : classes.error,
+    activeTab === "users" ? emailError : "",
     actionError,
   ].filter(Boolean).join("\n");
   const roleFilterOptions = [
@@ -547,7 +603,7 @@ export function SettingsScreen() {
             </View>
             <View style={screen.filterGrid}>
               <View style={screen.searchWrap}>
-                <SearchInput value={search} onChangeText={setSearch} placeholder="Search name, username or phone" />
+                <SearchInput value={search} onChangeText={setSearch} placeholder="Search name, username, phone or email" />
               </View>
               <View style={screen.roleSelect}>
                 <AcademicSelect label="Role" value={roleFilter} options={roleFilterOptions} onChange={setRoleFilter} />
@@ -570,6 +626,9 @@ export function SettingsScreen() {
                         <Text numberOfLines={1} style={screen.userDetail}>
                           {String(user.username ?? "")}{user.phone ? ` · ${String(user.phone)}` : ""}
                         </Text>
+                        <Text numberOfLines={1} style={screen.userDetail}>
+                          {userEmails[recordId(user)] || "No email address set"}
+                        </Text>
                         <Text style={screen.userDetail}>Academic year: {String(user.acedemicYear ?? "—")}</Text>
                       </View>
                     </View>
@@ -577,6 +636,9 @@ export function SettingsScreen() {
                       <Text style={[screen.roleBadge, userRole(user) === "admin" ? screen.adminRole : userRole(user) === "bursar" ? screen.bursarRole : screen.teacherRole]}>
                         {userRole(user)}
                       </Text>
+                      <Pressable accessibilityLabel={`Change email for ${userFullName(user)}`} onPress={() => openEmailForm(user)} style={screen.iconButton}>
+                        <MaterialCommunityIcons name="email-edit-outline" size={17} color="#15803D" />
+                      </Pressable>
                       <Pressable accessibilityLabel={`Edit ${userFullName(user)}`} onPress={() => openUserForm(user)} style={screen.iconButton}>
                         <MaterialCommunityIcons name="pencil-outline" size={17} color="#15803D" />
                       </Pressable>
