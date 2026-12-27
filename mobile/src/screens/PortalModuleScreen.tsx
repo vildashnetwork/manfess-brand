@@ -56,7 +56,7 @@ export function PortalModuleScreen({
   if (page === "class-lists") return <ClassListsScreen />;
   if (page === "report-cards") return <ReportCardsScreen />;
   if (page === "promotion") return <PromotionScreen />;
-  if (page === "settings") return <SettingsScreen />;
+  if (page === "settings") return <SettingsScreen user={user} />;
   return (
     <PageShell title="Mark Entry" subtitle="Open mark entry from the portal navigation.">
       <EmptyState label="Choose Mark Entry from the navigation menu to continue." />

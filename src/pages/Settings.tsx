@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { Shield, Database, Plus, Pencil, Trash2, Search, X, Users, UserCog, Loader2, Save, CalendarClock, DollarSign, Mail } from "lucide-react";
 import { CompactPageLoader } from "@/components/CompactPageLoader";
 import { useLanguage } from "@/lib/language";
-import { getAuthToken } from "@/lib/auth";
+import { currentUser, getAuthToken } from "@/lib/auth";
 import axios from "axios";
 
 const API_BASE = import.meta.env.VITE_API_URL ?? "https://manfess-back-akyo.onrender.com/api";
@@ -67,6 +67,7 @@ interface User {
 
 export function SettingsPage() {
   const { section, t } = useLanguage();
+  const isAdmin = ["admin", "super_admin"].includes(currentUser()?.role ?? "");
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<User | null>(null);
@@ -75,7 +76,7 @@ export function SettingsPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [roleFilter, setRoleFilter] = useState<string>("all");
   const [deleteLoading, setDeleteLoading] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"school" | "users">("school");
+  const [activeTab, setActiveTab] = useState<"school" | "users" | "email">("school");
   const [schoolSettings, setSchoolSettings] = useState<SchoolSettingsForm>(() => ({
     ...DEFAULT_SCHOOL_SETTINGS,
     section: "englophone",
@@ -391,6 +392,15 @@ export function SettingsPage() {
           >
             {t("User Management")}
           </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("email")}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold ${activeTab === "email" ? "bg-[#121212] text-white" : "text-black/60 hover:bg-stone-50"}`}
+            >
+              <Mail className="size-4" /> {t("Email Center")}
+            </button>
+          )}
         </div>
       </div>
 
@@ -530,6 +540,8 @@ export function SettingsPage() {
             </section>
           )}
         </div>
+      ) : activeTab === "email" && isAdmin ? (
+        <EmailCenter />
       ) : (
         <>
 
@@ -684,6 +696,231 @@ export function SettingsPage() {
           onCancel={() => { setEditing(null); setShowNew(false); }}
         />
       )}
+    </div>
+  );
+}
+
+type EmailRecipient = {
+  id: string;
+  name: string;
+  username: string;
+  role: string;
+  email: string;
+};
+
+const EMAIL_ROLES = [
+  { label: "Teachers", value: "teacher" },
+  { label: "Bursars", value: "bursar" },
+  { label: "Admins", value: "admin" },
+  { label: "Super admins", value: "super_admin" },
+];
+
+function EmailCenter() {
+  const [recipients, setRecipients] = useState<EmailRecipient[]>([]);
+  const [loadingRecipients, setLoadingRecipients] = useState(true);
+  const [recipientError, setRecipientError] = useState("");
+  const [search, setSearch] = useState("");
+  const [roles, setRoles] = useState<string[]>([]);
+  const [userIds, setUserIds] = useState<string[]>([]);
+  const [subject, setSubject] = useState("");
+  const [heading, setHeading] = useState("");
+  const [body, setBody] = useState("");
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const loadRecipients = async () => {
+      setLoadingRecipients(true);
+      setRecipientError("");
+      const token = getAuthToken();
+      if (!token) {
+        setRecipientError("Sign in again as an administrator to send emails.");
+        setLoadingRecipients(false);
+        return;
+      }
+      try {
+        const response = await axios.get(`${API_BASE}/auth/email/recipients`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!response.data.success || !Array.isArray(response.data.data)) {
+          throw new Error(response.data.message || "The server returned an invalid recipient list.");
+        }
+        if (active) setRecipients(response.data.data);
+      } catch (error: any) {
+        if (active) setRecipientError(error.response?.data?.message || error.message || "Could not load staff recipients.");
+      } finally {
+        if (active) setLoadingRecipients(false);
+      }
+    };
+    void loadRecipients();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const filteredRecipients = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return recipients.filter((recipient) =>
+      !query || `${recipient.name} ${recipient.username} ${recipient.email} ${recipient.role}`.toLowerCase().includes(query)
+    );
+  }, [recipients, search]);
+
+  const recipientCount = useMemo(() => {
+    const addresses = new Set<string>();
+    for (const recipient of recipients) {
+      const selected = roles.includes(recipient.role) || userIds.includes(recipient.id);
+      if (selected && EMAIL_PATTERN.test(recipient.email.trim())) addresses.add(recipient.email.trim().toLowerCase());
+    }
+    return addresses.size;
+  }, [recipients, roles, userIds]);
+
+  const toggleRole = (role: string) => {
+    setRoles((current) => current.includes(role) ? current.filter((item) => item !== role) : [...current, role]);
+  };
+  const toggleUser = (id: string) => {
+    setUserIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  };
+
+  const sendCampaign = async () => {
+    if (recipientCount === 0) {
+      toast.error("Choose at least one staff member with a valid email address.");
+      return;
+    }
+    if (!subject.trim() || !heading.trim() || !body.trim()) {
+      toast.error("Enter an email subject, heading, and message.");
+      return;
+    }
+    if (!window.confirm(`Send this email to ${recipientCount} staff member${recipientCount === 1 ? "" : "s"}?`)) return;
+    const token = getAuthToken();
+    if (!token) {
+      toast.error("Sign in again as an administrator to send emails.");
+      return;
+    }
+    setSending(true);
+    try {
+      const response = await axios.post(
+        `${API_BASE}/auth/email/send`,
+        { subject, heading, body, roles, userIds },
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      if (!response.data.success) throw new Error(response.data.message || "Could not send email.");
+      toast.success(response.data.message || `Email accepted for ${response.data.data?.recipientCount ?? recipientCount} recipients.`);
+    } catch (error: any) {
+      toast.error(error.response?.data?.message || error.message || "Could not send email.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="grid gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(300px,0.9fr)]">
+      <section className="space-y-5 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+        <div className="flex items-start gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-700"><Mail className="size-5" /></span>
+          <div>
+            <h2 className="font-display text-lg font-bold">Email Center</h2>
+            <p className="mt-1 text-sm text-black/55">Write a school update and choose staff by role or by name. Only staff with an email address can receive it.</p>
+          </div>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block sm:col-span-2">
+            <span className="mb-1 block text-xs font-bold text-black/60">Email subject</span>
+            <input maxLength={160} value={subject} onChange={(event) => setSubject(event.target.value)} className={settingsInputClass} placeholder="A clear subject for your staff" />
+          </label>
+          <label className="block sm:col-span-2">
+            <span className="mb-1 block text-xs font-bold text-black/60">Large heading</span>
+            <input maxLength={120} value={heading} onChange={(event) => setHeading(event.target.value)} className={settingsInputClass} placeholder="The title shown at the top of the email" />
+          </label>
+          <label className="block sm:col-span-2">
+            <span className="mb-1 block text-xs font-bold text-black/60">Message</span>
+            <textarea
+              maxLength={10000}
+              rows={8}
+              value={body}
+              onChange={(event) => setBody(event.target.value)}
+              className={`${settingsInputClass} resize-y`}
+              placeholder="Write your message here. Leave a blank line between paragraphs."
+            />
+          </label>
+        </div>
+
+        <div>
+          <h3 className="mb-2 text-sm font-bold">Send to roles</h3>
+          <div className="flex flex-wrap gap-2">
+            {EMAIL_ROLES.map((role) => (
+              <label key={role.value} className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold ${roles.includes(role.value) ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-stone-200 text-black/60"}`}>
+                <input type="checkbox" checked={roles.includes(role.value)} onChange={() => toggleRole(role.value)} className="accent-emerald-700" />
+                {role.label}
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold">Or choose people</h3>
+              <p className="text-xs text-black/50">You can combine individual people and roles.</p>
+            </div>
+            <div className="relative w-full sm:w-64">
+              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-black/35" />
+              <input value={search} onChange={(event) => setSearch(event.target.value)} className={`${settingsInputClass} pl-9`} placeholder="Search staff" />
+            </div>
+          </div>
+          <div className="max-h-72 overflow-y-auto rounded-xl border border-stone-200 divide-y divide-stone-100">
+            {loadingRecipients ? (
+              <p className="p-4 text-sm text-black/50"><Loader2 className="mr-2 inline size-4 animate-spin" />Loading staff…</p>
+            ) : recipientError ? (
+              <p className="p-4 text-sm text-red-700">{recipientError}</p>
+            ) : filteredRecipients.length ? filteredRecipients.map((recipient) => (
+              <label key={recipient.id}               className={`flex items-center gap-3 px-3 py-2.5 ${EMAIL_PATTERN.test(recipient.email.trim()) ? "cursor-pointer hover:bg-stone-50" : "opacity-50"}`}>
+                <input
+                  type="checkbox"
+                  checked={userIds.includes(recipient.id)}
+              disabled={!EMAIL_PATTERN.test(recipient.email.trim())}
+                  onChange={() => toggleUser(recipient.id)}
+                  className="accent-emerald-700"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold">{recipient.name}</span>
+              <span className="block truncate text-xs text-black/50">{EMAIL_PATTERN.test(recipient.email.trim()) ? recipient.email : "No valid email address set"}</span>
+                </span>
+                <span className="shrink-0 rounded-full bg-stone-100 px-2 py-1 text-[10px] font-bold capitalize text-black/55">
+                  {roles.includes(recipient.role) ? `${recipient.role} role` : recipient.role.replace("_", " ")}
+                </span>
+              </label>
+            )) : (
+              <p className="p-4 text-sm text-black/50">No staff match your search.</p>
+            )}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void sendCampaign()}
+          disabled={sending || recipientCount === 0 || recipientCount > 1000 || !subject.trim() || !heading.trim() || !body.trim()}
+          className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#0f5130] px-4 py-3 text-sm font-bold text-white hover:bg-[#0b4227] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+        >
+          {sending ? <Loader2 className="size-4 animate-spin" /> : <Mail className="size-4" />}
+          {sending ? "Sending…" : recipientCount > 1000 ? "Select no more than 1,000 staff" : `Send to ${recipientCount} staff`}
+        </button>
+      </section>
+
+      <aside className="h-fit overflow-hidden rounded-2xl border border-stone-200 bg-[#f1f5f2] shadow-sm">
+        <div className="bg-[#0f5130] px-6 py-5 text-white">
+          <p className="text-xs font-bold tracking-[0.2em] text-emerald-100">MANFESS</p>
+          <p className="mt-1 text-[10px] tracking-widest text-emerald-50">EVENING SCHOOL</p>
+        </div>
+        <div className="m-3 rounded-xl bg-white p-6">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-700">School update</p>
+          <h2 className="mt-2 break-words font-display text-2xl font-bold text-[#17231b]">{heading || "Your email heading"}</h2>
+          <p className="mt-4 text-sm text-black/70">Hello,</p>
+          <p className="mt-3 min-h-24 whitespace-pre-wrap break-words text-sm leading-7 text-black/70">{body || "Your message preview will appear here."}</p>
+          <span className="mt-5 inline-block rounded-lg bg-[#0f5130] px-4 py-2.5 text-xs font-bold text-white">Open MANFESS</span>
+        </div>
+        <p className="px-6 pb-5 text-[10px] leading-5 text-black/50">Preview only · emails are sent to each selected staff member separately.</p>
+      </aside>
     </div>
   );
 }

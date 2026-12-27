@@ -10,7 +10,9 @@ import {
 } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from "../api";
+import type { User } from "../types";
 import { AcademicSelect } from "./AcademicSelect";
+import { EmailCampaignTab } from "./EmailCampaignTab";
 import {
   ActionButton,
   EmptyState,
@@ -38,7 +40,7 @@ const ROLE_OPTIONS = [
   { label: "Bursar", value: "bursar" },
 ];
 
-type UserTab = "school" | "users";
+type UserTab = "school" | "users" | "email";
 type SchoolSettings = {
   academicYear: string;
   section: string;
@@ -95,9 +97,10 @@ function userFullName(user: RecordItem): string {
   return String(user.name ?? user.fullName ?? entityName(user));
 }
 
-export function SettingsScreen() {
+export function SettingsScreen({ user }: { user: User }) {
   const users = useRecords(`/users?section=${SCHOOL_SECTION}`);
   const classes = useRecords(`/classes?section=${SCHOOL_SECTION}`);
+  const isAdmin = user.role === "admin" || user.role === "super_admin";
   const [activeTab, setActiveTab] = useState<UserTab>("school");
   const [settings, setSettings] = useState<SchoolSettings>(DEFAULT_SETTINGS);
   const [settingsLoading, setSettingsLoading] = useState(true);
@@ -450,6 +453,7 @@ export function SettingsScreen() {
         <View style={screen.tabs}>
           <TabButton label="School Setup" selected={activeTab === "school"} onPress={() => setActiveTab("school")} />
           <TabButton label="User Management" selected={activeTab === "users"} onPress={() => setActiveTab("users")} />
+          {isAdmin ? <TabButton label="Email Center" selected={activeTab === "email"} onPress={() => setActiveTab("email")} /> : null}
         </View>
 
         {activeTab === "school" ? (
@@ -589,7 +593,7 @@ export function SettingsScreen() {
               )}
             </>
           )
-        ) : (
+        ) : activeTab === "users" ? (
           <InfoCard style={screen.userCard}>
             <View style={screen.userHeader}>
               <View style={screen.flexCopy}>
@@ -658,7 +662,7 @@ export function SettingsScreen() {
               <EmptyState label={users.items.length ? "No users match the selected filters." : "No users were found."} />
             )}
           </InfoCard>
-        )}
+        ) : isAdmin ? <EmailCampaignTab /> : null}
       </View>
       <FormSheet form={form} onClose={() => setForm(null)} />
     </PageShell>
