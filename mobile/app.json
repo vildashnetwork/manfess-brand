@@ -40,7 +40,8 @@
           "cameraPermission": "Allow MANFESS to take student photos.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-web-browser"
     ]
   }
 }

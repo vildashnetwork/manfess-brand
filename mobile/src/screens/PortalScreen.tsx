@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -9,6 +10,8 @@ import {
   View,
 } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import * as WebBrowser from "expo-web-browser";
+import { apiGet, apiPost, signIn } from "../api";
 import { MarkEntryScreen } from "./MarkEntryScreen";
 import { PortalModuleScreen } from "./PortalModuleScreen";
 import { SchoolLogo } from "../components/SchoolLogo";
@@ -42,6 +45,11 @@ interface NavigationItem {
 }
 
 const EVERYONE: Role[] = ["super_admin", "admin", "teacher", "bursar", "parent"];
+const STAFF_ROLES: Role[] = ["super_admin", "admin", "teacher", "bursar"];
+const GOOGLE_RETURN_URL = "manfess://google-email-linked";
+
+WebBrowser.maybeCompleteAuthSession();
+
 const NAVIGATION: NavigationItem[] = [
   {
     id: "dashboard",
@@ -138,10 +146,91 @@ const NAVIGATION: NavigationItem[] = [
   },
 ];
 
-export function PortalScreen({ user, onSignOut }: { user: User; onSignOut: () => Promise<void> }) {
+export function PortalScreen({
+  user,
+  onSignOut,
+  onUserUpdated,
+}: {
+  user: User;
+  onSignOut: () => Promise<void>;
+  onUserUpdated: (user: User) => Promise<void>;
+}) {
   const [page, setPage] = useState<PageId>(user.role === "bursar" ? "cash-flow" : "dashboard");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [profileStatus, setProfileStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [profileError, setProfileError] = useState("");
+  const [linkError, setLinkError] = useState("");
+  const [linkingGoogle, setLinkingGoogle] = useState(false);
+  const requiresGoogleEmail = STAFF_ROLES.includes(user.role) && !user.email?.trim();
+  const googleLinkModalVisible = requiresGoogleEmail;
+
+  const refreshProfile = useCallback(async () => {
+    setProfileStatus("loading");
+    setProfileError("");
+    try {
+      const profile = await apiGet<User>("/auth/me");
+      await onUserUpdated(profile);
+      setProfileStatus("ready");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not verify your MANFESS account.";
+      if (/session (?:has expired|is invalid)|sign in to MANFESS/i.test(message)) {
+        try {
+          const renewedUser = await signIn(user.username);
+          await onUserUpdated(renewedUser);
+          setProfileStatus("ready");
+          return;
+        } catch (signInError) {
+          const signInMessage =
+            signInError instanceof Error ? signInError.message : "Could not refresh your MANFESS session.";
+          setProfileError(signInMessage);
+          setProfileStatus("error");
+          return;
+        }
+      }
+      setProfileError(message);
+      setProfileStatus("error");
+    }
+  }, [onUserUpdated, user.username]);
+
+  useEffect(() => {
+    if (STAFF_ROLES.includes(user.role)) void refreshProfile();
+  }, [refreshProfile, user.role]);
+
+  const linkGoogleAccount = useCallback(async () => {
+    setLinkingGoogle(true);
+    setLinkError("");
+    try {
+      const { authorizationUrl } = await apiPost<{ authorizationUrl: string }>(
+        "/auth/google/link/start",
+        {},
+      );
+      if (!authorizationUrl) {
+        throw new Error("The MANFESS server did not provide a Google sign-in link.");
+      }
+
+      const result = await WebBrowser.openAuthSessionAsync(authorizationUrl, GOOGLE_RETURN_URL);
+      if (result.type !== "success" || !result.url) return;
+
+      const callback = new URL(result.url);
+      const status = callback.searchParams.get("status");
+      if (status !== "success") {
+        const reason = callback.searchParams.get("reason");
+        throw new Error(googleLinkErrorMessage(reason));
+      }
+
+      const profile = await apiGet<User>("/auth/me");
+      if (!profile.email?.trim()) {
+        throw new Error("Google sign-in finished, but MANFESS did not save an email to your account.");
+      }
+      await onUserUpdated(profile);
+      setProfileStatus("ready");
+    } catch (error) {
+      setLinkError(error instanceof Error ? error.message : "Could not link the Google account.");
+    } finally {
+      setLinkingGoogle(false);
+    }
+  }, [onUserUpdated]);
   const items = useMemo(
     () => NAVIGATION.filter((item) => item.roles.includes(user.role)),
     [user.role],
@@ -166,11 +255,26 @@ export function PortalScreen({ user, onSignOut }: { user: User; onSignOut: () =>
   }
 
   if (page === "mark-entry") {
-    return <MarkEntryScreen user={user} onBack={() => setPage("dashboard")} onSignOut={signOut} />;
+    return (
+      <>
+        <MarkEntryScreen user={user} onBack={() => setPage("dashboard")} onSignOut={signOut} />
+        <GoogleEmailRequiredModal
+          visible={googleLinkModalVisible || (requiresGoogleEmail && profileStatus === "error")}
+          user={user}
+          loading={linkingGoogle}
+          checkingProfile={profileStatus === "loading"}
+          profileError={profileError}
+          linkError={linkError}
+          onRetry={() => void refreshProfile()}
+          onLink={() => void linkGoogleAccount()}
+        />
+      </>
+    );
   }
 
   return (
-    <View style={styles.screen}>
+    <>
+      <View style={styles.screen}>
       <View style={styles.topBar}>
         <Pressable
           accessibilityLabel="Open portal navigation"
@@ -272,7 +376,138 @@ export function PortalScreen({ user, onSignOut }: { user: User; onSignOut: () =>
           </View>
         </View>
       </Modal>
-    </View>
+      </View>
+      <GoogleEmailRequiredModal
+        visible={googleLinkModalVisible || (requiresGoogleEmail && profileStatus === "error")}
+        user={user}
+        loading={linkingGoogle}
+        checkingProfile={profileStatus === "loading"}
+        profileError={profileError}
+        linkError={linkError}
+        onRetry={() => void refreshProfile()}
+        onLink={() => void linkGoogleAccount()}
+      />
+    </>
+  );
+}
+
+function googleLinkErrorMessage(reason: string | null) {
+  switch (reason) {
+    case "google_sign_in_cancelled":
+      return "Finish signing in with Google to connect your MANFESS account.";
+    case "google_email_not_verified":
+      return "Choose a Google account with a verified email address.";
+    case "google_email_already_linked":
+      return "That Google email is already connected to another MANFESS account.";
+    case "manfess_account_already_has_email":
+      return "This MANFESS account already has a different email address linked.";
+    case "invalid_or_expired_state":
+      return "This sign-in link expired. Start again to get a new one.";
+    case "server_not_configured":
+      return "Google sign-in is not configured on the MANFESS server yet.";
+    default:
+      return "Google sign-in could not be completed. Please try again.";
+  }
+}
+
+function GoogleEmailRequiredModal({
+  visible,
+  user,
+  loading,
+  checkingProfile,
+  profileError,
+  linkError,
+  onRetry,
+  onLink,
+}: {
+  visible: boolean;
+  user: User;
+  loading: boolean;
+  checkingProfile: boolean;
+  profileError: string;
+  linkError: string;
+  onRetry: () => void;
+  onLink: () => void;
+}) {
+  return (
+    <Modal
+      animationType="fade"
+      onRequestClose={() => {}}
+      statusBarTranslucent
+      transparent
+      visible={visible}
+    >
+      <View style={styles.googleModalBackdrop}>
+        <View style={styles.googleModalCard}>
+          <View style={styles.googleIcon}>
+            <MaterialCommunityIcons name="google" size={26} color="#4285F4" />
+          </View>
+          <Text style={styles.googleEyebrow}>ONE QUICK STEP</Text>
+          <Text style={styles.googleTitle}>Connect your Google account</Text>
+          <Text style={styles.googleDescription}>
+            Sign in to Google to add its verified email to your MANFESS staff account.
+          </Text>
+          <View style={styles.googleUserCard}>
+            <MaterialCommunityIcons name="account-circle-outline" size={22} color={COLORS.green} />
+            <View style={styles.googleUserCopy}>
+              <Text style={styles.googleUserLabel}>MANFESS ACCOUNT</Text>
+              <Text numberOfLines={1} style={styles.googleUsername}>
+                {user.name} · @{user.username}
+              </Text>
+            </View>
+          </View>
+          <Text style={styles.googleRequiredNote}>
+            This step is required before you can continue in the app.
+          </Text>
+          {!!profileError && <Text style={styles.googleError}>{profileError}</Text>}
+          {!!linkError && <Text style={styles.googleError}>{linkError}</Text>}
+          {profileError ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={loading || checkingProfile}
+              onPress={onRetry}
+              style={[styles.googlePrimaryButton, (loading || checkingProfile) && styles.disabledButton]}
+            >
+              {checkingProfile ? (
+                <ActivityIndicator color={COLORS.white} size="small" />
+              ) : (
+                <MaterialCommunityIcons name="refresh" size={18} color={COLORS.white} />
+              )}
+              <Text style={styles.googlePrimaryText}>
+                {checkingProfile ? "Checking account…" : "Check account again"}
+              </Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              disabled={loading || checkingProfile}
+              onPress={onLink}
+              style={({ pressed }) => [
+                styles.googlePrimaryButton,
+                (pressed || loading || checkingProfile) && styles.disabledButton,
+              ]}
+            >
+              {loading || checkingProfile ? (
+                <ActivityIndicator color={COLORS.white} size="small" />
+              ) : (
+                <MaterialCommunityIcons name="google" size={18} color={COLORS.white} />
+              )}
+              <Text style={styles.googlePrimaryText}>
+                {checkingProfile
+                  ? "Checking MANFESS account…"
+                  : loading
+                    ? "Opening Google sign-in…"
+                    : "Continue with Google"}
+              </Text>
+            </Pressable>
+          )}
+          <View style={styles.googleSecureNote}>
+            <MaterialCommunityIcons name="lock-outline" size={14} color="#777872" />
+            <Text style={styles.googleSecureText}>Your email is saved only to this MANFESS account.</Text>
+          </View>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -373,4 +608,102 @@ const styles = StyleSheet.create({
   footerSignOut: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
   empty: { flex: 1, justifyContent: "center", alignItems: "center", padding: 24 },
   emptyText: { color: "#777872", textAlign: "center", fontSize: 14 },
+  googleModalBackdrop: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 22,
+    backgroundColor: "#000000A8",
+  },
+  googleModalCard: {
+    width: "100%",
+    maxWidth: 440,
+    alignItems: "center",
+    padding: 24,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.white,
+  },
+  googleIcon: {
+    width: 54,
+    height: 54,
+    marginBottom: 14,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#F0F5FF",
+  },
+  googleEyebrow: { color: COLORS.green, fontSize: 9, fontWeight: "900", letterSpacing: 1.5 },
+  googleTitle: {
+    marginTop: 7,
+    color: COLORS.ink,
+    fontSize: 21,
+    lineHeight: 27,
+    fontWeight: "900",
+    textAlign: "center",
+  },
+  googleDescription: {
+    maxWidth: 340,
+    marginTop: 8,
+    color: "#686A63",
+    fontSize: 12,
+    lineHeight: 19,
+    textAlign: "center",
+  },
+  googleUserCard: {
+    width: "100%",
+    minHeight: 58,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 18,
+    paddingHorizontal: 12,
+    borderRadius: 13,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: "#F7F9F6",
+  },
+  googleUserCopy: { flex: 1, minWidth: 0 },
+  googleUserLabel: { color: "#85877F", fontSize: 8, fontWeight: "900", letterSpacing: 0.9 },
+  googleUsername: { marginTop: 3, color: COLORS.ink, fontSize: 11, fontWeight: "800" },
+  googleRequiredNote: {
+    marginTop: 14,
+    color: "#65675F",
+    fontSize: 10,
+    lineHeight: 15,
+    textAlign: "center",
+  },
+  googleError: {
+    width: "100%",
+    marginTop: 11,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: "#FFF1F0",
+    color: "#9B2C25",
+    fontSize: 10,
+    lineHeight: 15,
+    textAlign: "center",
+  },
+  googlePrimaryButton: {
+    width: "100%",
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 9,
+    marginTop: 17,
+    borderRadius: 12,
+    backgroundColor: COLORS.ink,
+  },
+  googlePrimaryText: { color: COLORS.white, fontSize: 12, fontWeight: "900" },
+  googleSecureNote: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    marginTop: 13,
+  },
+  googleSecureText: { color: "#777872", fontSize: 9 },
+  disabledButton: { opacity: 0.65 },
 });

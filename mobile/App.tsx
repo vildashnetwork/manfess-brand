@@ -18,7 +18,7 @@ import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { PortalScreen } from "./src/screens/PortalScreen";
 import { SchoolLogo } from "./src/components/SchoolLogo";
-import { apiGet, clearApiAuthToken, signIn } from "./src/api";
+import { apiGet, clearApiAuthToken, getApiAuthToken, signIn } from "./src/api";
 import { galleryVideoThumbnail } from "./src/galleryMedia";
 import type { User } from "./src/types";
 
@@ -64,6 +64,11 @@ export default function App() {
     setUser(null);
   }, []);
 
+  const handleUserUpdated = useCallback(async (updatedUser: User) => {
+    setUser(updatedUser);
+    await SecureStore.setItemAsync(USER_KEY, JSON.stringify(updatedUser));
+  }, []);
+
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
@@ -74,7 +79,11 @@ export default function App() {
             <Text style={styles.restoreText}>Opening MANFESS…</Text>
           </View>
         ) : user ? (
-          <PortalScreen user={user} onSignOut={handleSignOut} />
+          <PortalScreen
+            user={user}
+            onSignOut={handleSignOut}
+            onUserUpdated={handleUserUpdated}
+          />
         ) : (
           <SignInScreen
             onSignedIn={async (signedInUser) => {

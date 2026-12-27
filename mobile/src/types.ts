@@ -5,6 +5,7 @@ export interface User {
   name: string;
   username: string;
   role: Role;
+  email?: string;
   phone?: string;
   qualification?: string;
   subjectIds?: string[];

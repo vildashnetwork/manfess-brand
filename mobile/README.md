@@ -43,6 +43,11 @@ phone.
 Signed-in users are stored with Expo SecureStore. Unsubmitted mark drafts are
 kept on-device with AsyncStorage and removed after a successful server save.
 
+Staff accounts without an email are prompted to link a verified Google email
+before continuing. Configure `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` on
+the backend, and route the configured OAuth callback URL to that service. See
+`../../manfess-back/GALLERY_SETUP.md` for the callback and deployment details.
+
 The Students directory can take a student photo with the device camera or
 choose one from the photo library, upload it to Cloudinary, and display it in
 student records and ID cards. Camera and photo-library access are requested
