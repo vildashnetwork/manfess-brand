@@ -42,6 +42,12 @@
         }
       ],
       "expo-web-browser"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "d26c7cfd-c455-4437-902f-00dc55ec51a0"
+      }
+    },
+    "owner": "wiciki"
   }
 }
